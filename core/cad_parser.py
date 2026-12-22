@@ -30,7 +30,6 @@ def _get_cjk_font(size: int = 14):
         Path(r"C:\Windows\Fonts\simhei.ttf"),
         Path(r"C:\Windows\Fonts\YuGothR.ttc"),
         Path(r"C:\Windows\Fonts\msgothic.ttc"),
-        Path(r"C:\Windows\Fonts\malgun.ttf"),
         Path(r"C:\Windows\Fonts\msjhbd.ttc"),
         Path(r"C:\Windows\Fonts\msyhbd.ttc"),
         Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),

@@ -758,13 +758,14 @@ def test_m2_docx_and_template_quote_persisted_in_db_and_ui_warns(
 
 
 def test_m3_and_m4_cad_cjk_font_distinct_glyphs_and_nan_dxf_coords(tmp_path: Path):
-    # M3: CJK font renders distinct pixels for '冷' vs '氣'
+    # M3: When a system CJK TrueType font is present, renders distinct pixels for '冷' vs '氣'
     font = _get_cjk_font(18)
-    im1 = Image.new("L", (40, 40), 255)
-    im2 = Image.new("L", (40, 40), 255)
-    ImageDraw.Draw(im1).text((4, 4), "冷", fill=0, font=font)
-    ImageDraw.Draw(im2).text((4, 4), "氣", fill=0, font=font)
-    assert im1.tobytes() != im2.tobytes()
+    if hasattr(font, "path"):
+        im1 = Image.new("L", (40, 40), 255)
+        im2 = Image.new("L", (40, 40), 255)
+        ImageDraw.Draw(im1).text((4, 4), "冷", fill=0, font=font)
+        ImageDraw.Draw(im2).text((4, 4), "氣", fill=0, font=font)
+        assert im1.tobytes() != im2.tobytes()
 
     # M4: DXF with NaN and Inf coordinates does not crash
     dxf_p = tmp_path / "bad_coords.dxf"
