@@ -569,7 +569,62 @@ def download_public_video(url: str, output_dir: Optional[Path] = None) -> tuple[
                 dest.unlink(missing_ok=True)
             return False, f"直接下載影片失敗：{exc}", None, None
 
-    # 2. Platform video page (YouTube / Bilibili / etc.) via yt-dlp CLI or python -m yt_dlp
+    # 2. Platform video page (YouTube / Bilibili / etc.):
+    # Prefer in-process Python yt_dlp library (works inside frozen AIWORK.exe with ZERO CMD popup!)
+    out_tpl = str(out_dir / f"online_{stamp}.%(ext)s")
+    ffmpeg_bin, _ = find_ffmpeg_bins()
+
+    try:
+        import yt_dlp  # type: ignore[import-not-found]
+    except Exception:
+        yt_dlp = None
+
+    if yt_dlp is not None:
+        # Prefer HLS (m3u8) streams first to avoid YouTube HTTPS DASH 403 PO-token blocks,
+        # falling back cleanly to standard MP4/best for Bilibili and other platforms.
+        fmt_candidates = [
+            "bestvideo[height<=720][protocol^=m3u8]+bestaudio[protocol^=m3u8]/bestvideo[height<=720][ext=mp4]+bestaudio/best[height<=720]/best",
+            "best[height<=720]/best",
+        ]
+        last_err = ""
+        for fmt_spec in fmt_candidates:
+            ydl_opts: Dict[str, Any] = {
+                "format": fmt_spec,
+                "merge_output_format": "mp4",
+                "outtmpl": out_tpl,
+                "writesubtitles": True,
+                "writeautomaticsub": True,
+                "subtitleslangs": ["zh-Hant", "zh-Hans", "zh", "en"],
+                "max_filesize": _MAX_DIRECT_VIDEO_BYTES,
+                "noplaylist": True,
+                "quiet": True,
+                "no_warnings": True,
+                "noprogress": True,
+                "socket_timeout": 30,
+            }
+            if ffmpeg_bin:
+                ydl_opts["ffmpeg_location"] = str(Path(ffmpeg_bin).parent)
+                ydl_opts["postprocessors"] = [{"key": "FFmpegSubtitlesConvertor", "format": "srt"}]
+            try:
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    ydl.download([clean_url])
+                vids = sorted(
+                    p for p in out_dir.glob(f"online_{stamp}*")
+                    if p.suffix.lower() in SUPPORTED_VIDEO_EXTENSIONS and p.stat().st_size > 0
+                )
+                subs = sorted(
+                    p for p in out_dir.glob(f"online_{stamp}*")
+                    if p.suffix.lower() in (".srt", ".vtt") and p.stat().st_size > 0
+                )
+                if vids:
+                    return True, f"已下載原片：{vids[0].name}", vids[0], (subs[0] if subs else None)
+                last_err = "下載完成但未找到可用影片檔案（可能超過大小上限或受地區限制）。"
+            except Exception as exc:
+                last_err = str(exc)[:220]
+                continue
+        return False, f"下載平台影片失敗：{last_err}", None, None
+
+    # Fallback: external yt-dlp CLI
     ytdlp_cmd = _find_ytdlp_cmd()
     if not ytdlp_cmd:
         return (
@@ -578,24 +633,33 @@ def download_public_video(url: str, output_dir: Optional[Path] = None) -> tuple[
             None,
             None,
         )
-    out_tpl = str(out_dir / f"online_{stamp}.%(ext)s")
     cmd = ytdlp_cmd + [
-        "-f", "mp4/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best",
+        "-f", "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best[ext=mp4]/best",
         "--merge-output-format", "mp4",
+        "--no-playlist",
         "--write-auto-subs", "--write-subs", "--sub-langs", "zh-Hant,zh-Hans,zh,en",
         "--convert-subs", "srt",
         "-o", out_tpl,
         "--",
         clean_url,
     ]
+    if ffmpeg_bin:
+        cmd.insert(len(ytdlp_cmd), str(Path(ffmpeg_bin).parent))
+        cmd.insert(len(ytdlp_cmd), "--ffmpeg-location")
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180, **hidden_subprocess_kwargs())
         if proc.returncode != 0:
             return False, f"下載影片失敗：{proc.stderr[-240:]}", None, None
-        mp4s = sorted(out_dir.glob(f"online_{stamp}*.mp4"))
-        srts = sorted(out_dir.glob(f"online_{stamp}*.srt"))
-        if not mp4s:
+        vids = sorted(
+            p for p in out_dir.glob(f"online_{stamp}*")
+            if p.suffix.lower() in SUPPORTED_VIDEO_EXTENSIONS and p.stat().st_size > 0
+        )
+        subs = sorted(
+            p for p in out_dir.glob(f"online_{stamp}*")
+            if p.suffix.lower() in (".srt", ".vtt") and p.stat().st_size > 0
+        )
+        if not vids:
             return False, "下載完成但未找到 MP4 檔案。", None, None
-        return True, f"已下載原片：{mp4s[0].name}", mp4s[0], (srts[0] if srts else None)
+        return True, f"已下載原片：{vids[0].name}", vids[0], (subs[0] if subs else None)
     except Exception as exc:
         return False, f"下載影片異常：{exc}", None, None

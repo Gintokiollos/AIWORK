@@ -587,3 +587,93 @@ def test_web_search_bing_direct_url_429_cooldown_and_ttl_cache(monkeypatch):
     assert len(items2) == len(items1)
     assert calls["bing"] == bing_before
     assert calls["gnews"] == 1
+
+
+def test_direct_youtube_video_search_and_never_uses_gnews_wrapper(monkeypatch):
+    from http.server import ThreadingHTTPServer
+    from core.web_search_adapter import WebSearchAdapter, _build_or_query
+
+    assert _build_or_query(["抗生素濫用", "細菌耐藥", "化療副作用"]) == "抗生素濫用 OR 細菌耐藥 OR 化療副作用"
+
+    yt_payload = {
+        "contents": {
+            "twoColumnSearchResultsRenderer": {
+                "primaryContents": {
+                    "sectionListRenderer": {
+                        "contents": [
+                            {
+                                "itemSectionRenderer": {
+                                    "contents": [
+                                        {
+                                            "videoRenderer": {
+                                                "videoId": "dQw4w9WgXcQ",
+                                                "title": {"runs": [{"text": "抗生素濫用與細菌耐藥性完整解析"}]},
+                                                "ownerText": {"runs": [{"text": "專業醫療科普頻道"}]},
+                                                "lengthText": {"simpleText": "05:32"},
+                                                "publishedTimeText": {"simpleText": "2 個月前"},
+                                                "detailedMetadataSnippets": [
+                                                    {
+                                                        "snippetText": {
+                                                            "runs": [{"text": "醫師解說抗生素與消炎藥區別及副作用"}]
+                                                        }
+                                                    }
+                                                ],
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+    }
+    html_page = f"<html><body><script>var ytInitialData = {json.dumps(yt_payload, ensure_ascii=False)};</script></body></html>"
+
+    class _YTHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):  # noqa: A002
+            return
+
+        def do_GET(self):  # noqa: N802
+            body = html_page.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _YTHandler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        adapter = WebSearchAdapter()
+        direct_items = adapter._fetch_youtube_direct(
+            ["抗生素濫用", "細菌耐藥", "化療副作用"],
+            limit=5,
+            youtube_origin=f"http://127.0.0.1:{srv.server_address[1]}",
+        )
+        assert len(direct_items) == 1
+        assert direct_items[0].url == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        assert "抗生素濫用" in direct_items[0].title
+        assert "專業醫療科普頻道" in direct_items[0].source
+
+        # Verify channel_filter='行業視頻' NEVER calls Google News RSS even when YouTube returns empty
+        gnews_called = False
+
+        def _forbid_gnews(*args, **kwargs):
+            nonlocal gnews_called
+            gnews_called = True
+            return []
+
+        monkeypatch.setattr(adapter, "_fetch_youtube_direct", lambda kws, limit=8: [])
+        monkeypatch.setattr(adapter, "_fetch_bing_rss", lambda *a, **kw: [])
+        monkeypatch.setattr(adapter, "_fetch_google_news_rss", _forbid_gnews)
+
+        v_items, _ = adapter.search(["抗生素濫用"], online_enabled=True, channel_filter="行業視頻", max_results=6)
+        assert v_items == []
+        assert gnews_called is False
+    finally:
+        srv.shutdown()
+        srv.server_close()
+

@@ -76,9 +76,24 @@ def enrich_search_item(item: WebSearchItem, keywords: List[str]) -> WebSearchIte
     if m_dl and not item.deadline:
         item.deadline = m_dl.group(1)
 
-    kw_hits = sum(1 for k in keywords if k and k.lower() in blob_l)
+    kw_hits = 0
+    partial_hits = 0
+    for k in keywords:
+        if not k:
+            continue
+        kl = k.lower()
+        if kl in blob_l:
+            kw_hits += 1
+        elif len(kl) >= 4:
+            # Match meaningful 2-3 char sub-phrases (e.g. '抗生素濫用' -> '抗生素', '細菌耐藥' -> '細菌'/'耐藥')
+            parts = [kl[:3], kl[:2], kl[-2:]]
+            if any(p in blob_l for p in parts):
+                partial_hits += 1
     biz_hits = sum(1 for k in BUSINESS_RELEVANCE_TERMS if k.lower() in blob_l)
-    score = min(100, 30 + kw_hits * 20 + biz_hits * 10 + (15 if item.item_type == "公開標書" else 0))
+    score = min(
+        100,
+        30 + kw_hits * 25 + partial_hits * 15 + biz_hits * 8 + (15 if item.item_type == "公開標書" else 0),
+    )
     item.relevance_score = score
     if item.item_type == "公開標書" and score >= 75:
         item.recommended_action = "建議立即評估投標"
@@ -105,6 +120,67 @@ def _parse_rss_date(pub_date: str) -> str:
         return dt.strftime("%Y-%m-%d")
     except Exception:
         return ""
+
+
+def _build_or_query(keywords: List[str], max_terms: int = 5) -> str:
+    """Join 3+ keywords with OR so multi-topic searches don't over-constrain engines to 0 hits."""
+    terms = [k.strip() for k in keywords if k and k.strip()][:max_terms]
+    if not terms:
+        return ""
+    if len(terms) <= 2:
+        return " ".join(terms)
+    return " OR ".join(f'"{t}"' if " " in t else t for t in terms)
+
+
+def _extract_yt_initial_data(page_html: str) -> Optional[Dict[str, Any]]:
+    """Extract ytInitialData JSON payload embedded in a YouTube search results page."""
+    if not page_html:
+        return None
+    for marker in (
+        "var ytInitialData = ",
+        "window[\"ytInitialData\"] = ",
+        "window['ytInitialData'] = ",
+        "ytInitialData = ",
+    ):
+        pos = page_html.find(marker)
+        if pos < 0:
+            continue
+        start = page_html.find("{", pos + len(marker))
+        if start < 0:
+            continue
+        try:
+            obj, _ = json.JSONDecoder().raw_decode(page_html, start)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            continue
+    return None
+
+
+def _iter_video_renderers(node: Any):
+    """Recursively yield YouTube videoRenderer dicts from ytInitialData."""
+    if isinstance(node, dict):
+        vr = node.get("videoRenderer")
+        if isinstance(vr, dict):
+            yield vr
+        for v in node.values():
+            if isinstance(v, (dict, list)):
+                yield from _iter_video_renderers(v)
+    elif isinstance(node, list):
+        for item in node:
+            if isinstance(item, (dict, list)):
+                yield from _iter_video_renderers(item)
+
+
+def _yt_text(obj: Any) -> str:
+    if not isinstance(obj, dict):
+        return ""
+    if isinstance(obj.get("simpleText"), str):
+        return obj["simpleText"].strip()
+    runs = obj.get("runs")
+    if isinstance(runs, list):
+        return "".join(str(r.get("text") or "") for r in runs if isinstance(r, dict)).strip()
+    return ""
 
 
 def unwrap_bing_redirect_url(raw_url: str) -> str:
@@ -160,6 +236,7 @@ class WebSearchAdapter:
             return [], ["目前「聯網搜尋」開關已關閉（離線模式），系統不會連線外網。請開啟聯網開關，或切換為「本地表格統計」模式。"]
 
         query = " ".join(clean_kws)
+        or_query = _build_or_query(clean_kws, max_terms=5)
         if self._custom_fetcher is not None:
             fetched = self._custom_fetcher(query, channel_filter, max_results)
             return [enrich_search_item(it, clean_kws) for it in fetched], []
@@ -179,7 +256,7 @@ class WebSearchAdapter:
         if channel_filter in ("全部", "公開標書"):
             gov_sites = [s for s in clean_sites if "gov" in s.lower()] or ["gov.mo", "gov.hk"]
             site_clause = " OR ".join(f"site:{s}" for s in gov_sites[:4])
-            tender_q = f"({site_clause}) ({query}) (招標 OR 標書 OR 詢價 OR 公開競投 OR 採購)"
+            tender_q = f"({site_clause}) ({or_query}) (招標 OR 標書 OR 詢價 OR 公開競投 OR 採購)"
             t_items, t_warn = self._fetch_with_failover(
                 tender_q,
                 clean_kws,
@@ -195,9 +272,9 @@ class WebSearchAdapter:
         if channel_filter in ("全部", "新聞動態"):
             news_sites = [s for s in clean_sites if "gov" not in s.lower()]
             news_q = (
-                f"({' OR '.join(f'site:{s}' for s in news_sites[:3])}) ({query})"
+                f"({' OR '.join(f'site:{s}' for s in news_sites[:3])}) ({or_query})"
                 if news_sites
-                else query
+                else or_query
             )
             n_items, n_warn = self._fetch_with_failover(
                 news_q,
@@ -210,7 +287,7 @@ class WebSearchAdapter:
             # If site-restricted news returned too few results, also query broad news via Bing News RSS (no Google 429)
             if news_sites and len(n_items) < max(4, max_results // 3):
                 broad_items, broad_warn = self._fetch_with_failover(
-                    query,
+                    or_query,
                     clean_kws,
                     limit=max(6, max_results // 2),
                     channel_label="新聞動態",
@@ -222,16 +299,37 @@ class WebSearchAdapter:
             elif not n_items and n_warn:
                 warnings.append(f"新聞來源連線異常（{n_warn}）")
 
-        # 3. Industry videos (public video search — Bing Web RSS yields direct YouTube/Bilibili links without 429)
+        # 3. Industry videos: search YouTube directly first (direct watch?v= URLs, never Google News wrappers!)
         if channel_filter in ("全部", "行業視頻"):
-            vid_q = f"(site:youtube.com OR site:youtu.be OR site:bilibili.com) ({query})"
-            v_items, v_warn = self._fetch_with_failover(
-                vid_q,
-                clean_kws,
-                limit=max(4, min(10, max_results // 2)),
-                channel_label="行業視頻",
-                prefer_bing_web=True,
-            )
+            vid_limit = max(6, min(14, max_results)) if channel_filter == "行業視頻" else max(4, min(10, max_results // 2))
+            v_items: List[WebSearchItem] = []
+            v_warn = ""
+            try:
+                v_items = self._fetch_youtube_direct(clean_kws, limit=vid_limit)
+            except Exception as exc:
+                v_warn = str(exc)
+            # Supplement via Bing Web RSS (direct YouTube/Bilibili URLs, never Google News RSS!)
+            if len(v_items) < vid_limit:
+                compact_q = " ".join(clean_kws[:2])
+                for site_expr in ("site:youtube.com/watch", "site:bilibili.com/video"):
+                    if len(v_items) >= vid_limit:
+                        break
+                    try:
+                        b_vids = self._fetch_bing_rss(
+                            f"{site_expr} {compact_q}",
+                            clean_kws,
+                            limit=vid_limit - len(v_items),
+                            channel_label="行業視頻",
+                            web_mode=True,
+                        )
+                        seen_u = {x.url for x in v_items}
+                        for bv in b_vids:
+                            if bv.url and bv.url not in seen_u and "news.google.com" not in bv.url.lower():
+                                v_items.append(bv)
+                                seen_u.add(bv.url)
+                    except Exception as exc:
+                        if not v_warn:
+                            v_warn = str(exc)
             items.extend(v_items)
             if v_warn and not v_items:
                 warnings.append(f"行業視頻來源連線異常（{v_warn}）")
@@ -303,6 +401,85 @@ class WebSearchAdapter:
                 last_err = str(exc)
 
         return collected[:limit], ("" if collected else last_err)
+
+    def _fetch_youtube_direct(
+        self,
+        keywords: List[str],
+        limit: int = 8,
+        youtube_origin: str = "https://www.youtube.com",
+    ) -> List[WebSearchItem]:
+        """Query YouTube search directly and parse ytInitialData for real keyword-relevant watch?v= URLs."""
+        clean_kws = [k.strip() for k in keywords if k and k.strip()]
+        if not clean_kws:
+            return []
+
+        # Split long keyword lists into 1-2 compact queries so YouTube returns highly relevant hits
+        if len(clean_kws) <= 2:
+            sub_queries = [" ".join(clean_kws)]
+        elif len(clean_kws) <= 4:
+            sub_queries = [" ".join(clean_kws[:2]), " ".join(clean_kws[2:4])]
+        else:
+            sub_queries = [" ".join(clean_kws[:2]), " ".join(clean_kws[2:4]), " ".join(clean_kws[4:6])]
+
+        results: List[WebSearchItem] = []
+        seen_ids: set[str] = set()
+        per_q_cap = max(3, (limit + len(sub_queries) - 1) // len(sub_queries) + 1)
+
+        for sq in sub_queries:
+            if len(results) >= limit:
+                break
+            url = f"{youtube_origin.rstrip('/')}/results?search_query={urllib.parse.quote(sq)}"
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": _USER_AGENT,
+                    "Accept-Language": "zh-TW,zh-HK;q=0.9,zh;q=0.8,en;q=0.7",
+                    "Cookie": "CONSENT=YES+cb.20210328-17-p0.en+FX+667; SOCS=CAESHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiAo_CmBg",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=self.timeout_seconds) as resp:
+                raw_html = resp.read(2 * 1024 * 1024).decode("utf-8", errors="replace")
+
+            data = _extract_yt_initial_data(raw_html)
+            if not data:
+                continue
+
+            added_this_q = 0
+            for vr in _iter_video_renderers(data):
+                vid = str(vr.get("videoId") or "").strip()
+                if not re.match(r"^[A-Za-z0-9_-]{8,16}$", vid) or vid in seen_ids:
+                    continue
+                title = _yt_text(vr.get("title"))
+                if not title:
+                    continue
+                owner = _yt_text(vr.get("ownerText")) or _yt_text(vr.get("longBylineText")) or "YouTube"
+                length_txt = _yt_text(vr.get("lengthText"))
+                pub_txt = _yt_text(vr.get("publishedTimeText"))
+                snippets: List[str] = []
+                for sn in vr.get("detailedMetadataSnippets", []) or []:
+                    if isinstance(sn, dict):
+                        stxt = _yt_text(sn.get("snippetText"))
+                        if stxt:
+                            snippets.append(stxt)
+                meta_bits = [b for b in (f"片長 {length_txt}" if length_txt else "", pub_txt, " ".join(snippets)) if b]
+                desc = "｜".join(meta_bits)[:260]
+                matched = [k for k in clean_kws if k.lower() in f"{title} {desc} {owner}".lower()]
+                seen_ids.add(vid)
+                results.append(
+                    WebSearchItem(
+                        title=title,
+                        source=f"YouTube · {owner}" if owner != "YouTube" else "YouTube",
+                        published_date="",
+                        snippet=desc or f"YouTube 影片（{owner}）",
+                        url=f"https://www.youtube.com/watch?v={vid}",
+                        channel="行業視頻",
+                        matched_keyword="、".join(matched) if matched else sq,
+                    )
+                )
+                added_this_q += 1
+                if len(results) >= limit or added_this_q >= per_q_cap:
+                    break
+        return results[:limit]
 
     def _fetch_bing_rss(
         self,

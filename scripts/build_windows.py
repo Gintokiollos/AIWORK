@@ -97,6 +97,8 @@ def main() -> int:
         "--hidden-import",
         "docx",
         "--hidden-import",
+        "yt_dlp",
+        "--hidden-import",
         "certifi",
         "--collect-data",
         "certifi",

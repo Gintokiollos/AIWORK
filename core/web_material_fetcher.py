@@ -134,37 +134,53 @@ def resolve_google_news_url(
     if direct:
         return direct, ""
 
-    # 2. Modern AU_yqL token path: fetch article shell for data-n-a-sg & data-n-a-ts -> POST batchexecute Fbv4je
+    # 2. Modern AU_yqL token path: try both /rss/articles/ and /articles/ with consent cookie -> POST batchexecute Fbv4je
     origin = gnews_origin.rstrip("/")
-    article_page_url = f"{origin}/articles/{gn_id}"
+    origin_host = urlparse(origin).netloc.lower()
+    consent_cookie = "SOCS=CAESHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiAo_CmBg; CONSENT=YES+cb.20210328-17-p0.en+FX+667"
     try:
-        req_page = urllib.request.Request(
-            article_page_url,
-            headers={
-                "User-Agent": _USER_AGENT,
-                "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
-                "Accept-Language": "zh-TW,zh-HK;q=0.9,en;q=0.8",
-            },
-        )
-        origin_host = urlparse(origin).netloc.lower()
-        with urllib.request.urlopen(req_page, timeout=timeout) as resp:
-            final_url = str(resp.geturl() or "")
-            final_host = (urlparse(final_url).hostname or "").lower()
-            if (
-                is_safe_http_url(final_url)
-                and urlparse(final_url).netloc.lower() != origin_host
-                and not _is_google_interstitial_host(final_host)
-            ):
-                return final_url, ""
-            page_html = resp.read(512 * 1024).decode("utf-8", errors="replace")
+        signature = ""
+        timestamp = ""
+        last_page_err: Optional[Exception] = None
+        for candidate_page in (
+            f"{origin}/rss/articles/{gn_id}?hl=zh-TW&gl=TW&ceid=TW:zh-Hant",
+            f"{origin}/articles/{gn_id}",
+        ):
+            try:
+                req_page = urllib.request.Request(
+                    candidate_page,
+                    headers={
+                        "User-Agent": _USER_AGENT,
+                        "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+                        "Accept-Language": "zh-TW,zh-HK;q=0.9,en;q=0.8",
+                        "Cookie": consent_cookie,
+                    },
+                )
+                with urllib.request.urlopen(req_page, timeout=timeout) as resp:
+                    final_url = str(resp.geturl() or "")
+                    final_host = (urlparse(final_url).hostname or "").lower()
+                    if (
+                        is_safe_http_url(final_url)
+                        and urlparse(final_url).netloc.lower() != origin_host
+                        and not _is_google_interstitial_host(final_host)
+                    ):
+                        return final_url, ""
+                    page_html = resp.read(512 * 1024).decode("utf-8", errors="replace")
 
-        m_sg = re.search(r'data-n-a-sg="([^"]+)"', page_html)
-        m_ts = re.search(r'data-n-a-ts="(\d+)"', page_html)
-        if not (m_sg and m_ts):
+                m_sg = re.search(r"""data-n-a-sg=['"]([^'"]+)['"]""", page_html)
+                m_ts = re.search(r"""data-n-a-ts=['"](\d+)['"]""", page_html)
+                if m_sg and m_ts:
+                    signature = m_sg.group(1)
+                    timestamp = m_ts.group(1)
+                    break
+            except Exception as exc:
+                last_page_err = exc
+                continue
+
+        if not (signature and timestamp):
+            if last_page_err is not None and not signature:
+                return clean, f"還原 Google News 原始網址失敗：{last_page_err}"
             return clean, "Google News 頁面未包含跳轉簽章（data-n-a-sg/ts），無法還原真實原文網址"
-
-        signature = m_sg.group(1)
-        timestamp = m_ts.group(1)
         rpc_payload = [[
             "Fbv4je",
             json.dumps([

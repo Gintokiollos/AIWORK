@@ -309,7 +309,9 @@ class VideoStudioService:
                 progress_cb(1, 4, f"步驟 1/4：下載原片與原文章 ({idx}/{len(selected_records)})…")
             mat = download_web_material(rec, output_dir=output_dir, cancel_check=cancel_check)
             materials.append(mat)
-            all_warnings.extend(mat.warnings)
+            for w in mat.warnings:
+                if w and w not in all_warnings:
+                    all_warnings.append(w)
 
         primary_video = next((m.video_path for m in materials if m.video_path and Path(m.video_path).exists()), "")
         primary_sub = next((m.subtitle_path for m in materials if m.subtitle_path and Path(m.subtitle_path).exists()), "")

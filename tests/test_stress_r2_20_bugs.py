@@ -366,6 +366,9 @@ def test_r2_m3_succeeded_without_video_url_errors_and_partial_download_cleaned(
 
     class _NoUrlHandler(BaseHTTPRequestHandler):
         def do_POST(self):
+            cl = int(self.headers.get("Content-Length") or 0)
+            if cl > 0:
+                self.rfile.read(cl)
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
