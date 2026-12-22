@@ -1,0 +1,1 @@
+"""Desktop module views package."""

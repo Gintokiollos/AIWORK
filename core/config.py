@@ -1,0 +1,193 @@
+"""Application configuration loader supporting .env and runtime Mock/Live mode switching."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict
+
+from dotenv import dotenv_values, load_dotenv
+
+from core.paths import get_env_file_path
+
+
+@dataclass
+class AppConfig:
+    ai_mode: str = "auto"  # "auto" | "mock" | "live"
+    llm_base_url: str = "https://api.openai.com/v1"
+    llm_api_key: str = ""
+    llm_model_name: str = "qwen3.8-flash"
+    llm_vision_model: str = "doubao-seed-2-1-pro-260915"
+    llm_timeout_seconds: int = 60
+    llm_max_retries: int = 2
+
+    embedding_base_url: str = ""
+    embedding_api_key: str = ""
+    embedding_model_name: str = ""
+
+    video_api_base_url: str = ""
+    video_api_key: str = ""
+    video_model_name: str = "doubao-seedance-2-5-260628"
+    video_timeout_seconds: int = 90
+
+    company_name: str = "企業辦公自動化系統"
+    default_currency: str = "HKD"
+    default_tax_rate: float = 0.05
+    enable_web_search: bool = True
+    quote_template_path: str = ""
+    extra: Dict[str, str] = field(default_factory=dict)
+
+    @property
+    def is_live_llm(self) -> bool:
+        mode = (self.ai_mode or "auto").strip().lower()
+        if mode == "mock":
+            return False
+        return bool(self.llm_api_key.strip() and self.llm_base_url.strip())
+
+    @property
+    def is_live_embedding(self) -> bool:
+        mode = (self.ai_mode or "auto").strip().lower()
+        if mode == "mock":
+            return False
+        api_key = self.embedding_api_key.strip() or self.llm_api_key.strip()
+        base_url = self.embedding_base_url.strip() or self.llm_base_url.strip()
+        return bool(self.embedding_model_name.strip() and api_key and base_url)
+
+    @property
+    def effective_video_base_url(self) -> str:
+        return self.video_api_base_url.strip() or self.llm_base_url.strip()
+
+    @property
+    def effective_video_api_key(self) -> str:
+        return self.video_api_key.strip() or self.llm_api_key.strip()
+
+    @property
+    def is_live_video(self) -> bool:
+        mode = (self.ai_mode or "auto").strip().lower()
+        if mode == "mock":
+            return False
+        return bool(
+            self.effective_video_base_url
+            and self.effective_video_api_key
+            and self.video_model_name.strip()
+        )
+
+    @property
+    def mode_label(self) -> str:
+        return "線上 AI 連線模式" if self.is_live_llm else "離線試用模式（不連網）"
+
+    def normalized_base_url(self, url: str) -> str:
+        from urllib.parse import urlsplit
+
+        clean = (url or "").strip().rstrip("/")
+        if not clean:
+            return clean
+        parsed = urlsplit(clean)
+        path = (parsed.path or "").strip("/")
+        # Only append /v1 when the user provided a bare host (no path at all).
+        # Preserve explicit API paths such as /v1, /api/v3 (Volcengine Ark),
+        # /v1beta/openai (Gemini), /api/paas/v4 (Zhipu), or /compatible-mode/v1.
+        if not path:
+            clean = f"{clean}/v1"
+        return clean
+
+    @classmethod
+    def load(cls, env_path: Path | None = None, force_mock: bool = False) -> "AppConfig":
+        target = env_path or get_env_file_path()
+        file_values: Dict[str, str] = {}
+        if target.exists():
+            # Only load default .env into os.environ (never pollute os.environ from custom temp env_path)
+            if env_path is None:
+                load_dotenv(dotenv_path=target, override=False)
+            raw = dotenv_values(target)
+            file_values = {k: (v or "") for k, v in raw.items() if k}
+
+        def get(key: str, default: str = "") -> str:
+            # Explicit system environment variables always override .env; empty .env values fall back to default
+            env_val = os.environ.get(key, "").strip()
+            if env_val != "":
+                return env_val
+            val = file_values.get(key, "").strip()
+            return val if val != "" else default
+
+        def get_int(key: str, default: int) -> int:
+            try:
+                return int(get(key, str(default)))
+            except ValueError:
+                return default
+
+        def get_float(key: str, default: float) -> float:
+            try:
+                return float(get(key, str(default)))
+            except ValueError:
+                return default
+
+        ai_mode = "mock" if force_mock else get("AI_MODE", "auto")
+        return cls(
+            ai_mode=ai_mode,
+            llm_base_url=get("LLM_BASE_URL", "https://api.openai.com/v1"),
+            llm_api_key=get("LLM_API_KEY", ""),
+            llm_model_name=get("LLM_MODEL_NAME", "qwen3.8-flash"),
+            llm_vision_model=get("LLM_VISION_MODEL", "doubao-seed-2-1-pro-260915"),
+            llm_timeout_seconds=get_int("LLM_TIMEOUT_SECONDS", 60),
+            llm_max_retries=get_int("LLM_MAX_RETRIES", 2),
+            embedding_base_url=get("EMBEDDING_BASE_URL", ""),
+            embedding_api_key=get("EMBEDDING_API_KEY", ""),
+            embedding_model_name=get("EMBEDDING_MODEL_NAME", ""),
+            video_api_base_url=get("VIDEO_API_BASE_URL", ""),
+            video_api_key=get("VIDEO_API_KEY", ""),
+            video_model_name=get("VIDEO_MODEL_NAME", "doubao-seedance-2-5-260628"),
+            video_timeout_seconds=get_int("VIDEO_TIMEOUT_SECONDS", 90),
+            company_name=get("COMPANY_NAME", "示範企業科技有限公司"),
+            default_currency=get("DEFAULT_CURRENCY", "HKD"),
+            default_tax_rate=get_float("DEFAULT_TAX_RATE", 0.05),
+            enable_web_search=get("ENABLE_WEB_SEARCH", "true").strip().lower() not in ("0", "false", "no", "off"),
+            quote_template_path=get("QUOTE_TEMPLATE_PATH", ""),
+        )
+
+    def save_to_env(self, env_path: Path | None = None) -> Path:
+        """Persist configuration safely to local .env file (escaping #, quotes, and stripping newlines)."""
+        target = env_path or get_env_file_path()
+
+        def _fmt_env(val: Any) -> str:
+            s = str(val or "").replace("\r", " ").replace("\n", " ").strip()
+            if not s:
+                return ""
+            if any(ch in s for ch in ("#", '"', "'", " ", "\t", "=", "$")):
+                escaped = s.replace("\\", "\\\\").replace('"', '\\"')
+                return f'"{escaped}"'
+            return s
+
+        env_updates = {
+            "AI_MODE": str(self.ai_mode or "auto").replace("\r", "").replace("\n", "").strip(),
+            "LLM_BASE_URL": str(self.llm_base_url or "").replace("\r", "").replace("\n", "").strip(),
+            "LLM_API_KEY": str(self.llm_api_key or "").replace("\r", "").replace("\n", "").strip(),
+            "LLM_MODEL_NAME": str(self.llm_model_name or "").replace("\r", "").replace("\n", "").strip(),
+            "LLM_VISION_MODEL": str(self.llm_vision_model or "").replace("\r", "").replace("\n", "").strip(),
+            "LLM_TIMEOUT_SECONDS": str(self.llm_timeout_seconds),
+            "LLM_MAX_RETRIES": str(self.llm_max_retries),
+            "EMBEDDING_BASE_URL": str(self.embedding_base_url or "").replace("\r", "").replace("\n", "").strip(),
+            "EMBEDDING_API_KEY": str(self.embedding_api_key or "").replace("\r", "").replace("\n", "").strip(),
+            "EMBEDDING_MODEL_NAME": str(self.embedding_model_name or "").replace("\r", "").replace("\n", "").strip(),
+            "VIDEO_API_BASE_URL": str(self.video_api_base_url or "").replace("\r", "").replace("\n", "").strip(),
+            "VIDEO_API_KEY": str(self.video_api_key or "").replace("\r", "").replace("\n", "").strip(),
+            "VIDEO_MODEL_NAME": str(self.video_model_name or "").replace("\r", "").replace("\n", "").strip(),
+            "VIDEO_TIMEOUT_SECONDS": str(self.video_timeout_seconds),
+            "COMPANY_NAME": str(self.company_name or "").replace("\r", " ").replace("\n", " ").strip(),
+            "DEFAULT_CURRENCY": str(self.default_currency or "HKD").replace("\r", "").replace("\n", "").strip(),
+            "DEFAULT_TAX_RATE": str(self.default_tax_rate),
+            "ENABLE_WEB_SEARCH": "true" if self.enable_web_search else "false",
+            "QUOTE_TEMPLATE_PATH": str(self.quote_template_path or "").replace("\r", "").replace("\n", "").strip(),
+        }
+        lines = ["# 本機環境設定檔（由桌面工作台自動儲存）"]
+        for k, v in env_updates.items():
+            lines.append(f"{k}={_fmt_env(v)}")
+        lines.append("")
+        target.write_text("\n".join(lines), encoding="utf-8")
+        for k, v in env_updates.items():
+            if v:
+                os.environ[k] = v
+            else:
+                os.environ.pop(k, None)
+        return target

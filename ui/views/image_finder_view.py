@@ -1,0 +1,443 @@
+"""Module 5 View: Image Structure Finder (thumbnail list + detail preview + bucket filter + CSV export)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import List
+
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFileDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPushButton,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core.file_parsers import SUPPORTED_DRAWING_EXTENSIONS
+from core.paths import get_exports_dir, get_test_data_dir
+from services.image_finder import DISCLAIMER_TEXT, INSPECTION_MODES, ImageFinderService, ImageMatchResult
+from ui.views.base_view import BaseModuleView
+from ui.widgets.common import (
+    DropFileListWidget,
+    FlowLayout,
+    configure_accessible_table,
+    create_step_guide,
+    show_export_success_dialog,
+    show_friendly_error,
+)
+
+
+class ImageFinderView(BaseModuleView):
+    """Master-Detail desktop workspace for batch image structure screening."""
+
+    def __init__(self, service: ImageFinderService, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.service = service
+        self.results: List[ImageMatchResult] = []
+        self._filtered_results: List[ImageMatchResult] = []
+        self._current_index: int = -1
+        self._thumb_cache: dict[str, QIcon] = {}
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(8, 8, 8, 8)
+        root.setSpacing(8)
+
+        root.addWidget(
+            create_step_guide(
+                "操作步驟：1. 左側匯入現場照片、PDF 工程圖或 CAD (.dxf) 圖檔  →  "
+                "2. 選擇分析模式（特徵初篩／物業巡查／工程圖審查）並按藍色「開始批次分析」  →  3. 人工確認後匯出圖文巡查報告與內部整改表"
+            )
+        )
+
+        # Disclaimer banner (compact native info bar)
+        disclaimer = QLabel("溫馨提醒：AI 視覺與工程圖初篩輔助檢查與點位統計，正式驗收或整改派工前請點擊右側檢視大圖並由專業人員覆核。")
+        disclaimer.setObjectName("WarningBanner")
+        disclaimer.setWordWrap(True)
+        root.addWidget(disclaimer)
+
+        # Top target structure controls (responsive wrap for 14-16pt safety)
+        top = FlowLayout(h_spacing=8, v_spacing=6)
+        top.addWidget(QLabel("分析模式："))
+        self.mode_combo = QComboBox()
+        for code, lbl in INSPECTION_MODES.items():
+            self.mode_combo.addItem(lbl, code)
+        self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
+        top.addWidget(self.mode_combo)
+
+        top.addWidget(QLabel("檢查重點／目標特徵："))
+        self.desc_edit = QLineEdit()
+        self.desc_edit.setMinimumWidth(200)
+        self.desc_edit.setPlaceholderText("例如：右上角紅色圓形接頭、滲漏水／設備告警、空調與感測器點位…")
+        top.addWidget(self.desc_edit)
+
+        top.addWidget(QLabel("參考圖（選填）："))
+        self.ref_path_edit = QLineEdit()
+        self.ref_path_edit.setMinimumWidth(130)
+        self.ref_path_edit.setMaximumWidth(185)
+        btn_ref = QPushButton("選取參考圖…")
+        btn_ref.clicked.connect(self._on_pick_ref)
+        btn_run = QPushButton("開始批次分析")
+        btn_run.setProperty("primary", True)
+        btn_run.clicked.connect(self.on_run_action)
+        self.btn_export_report = QPushButton("匯出圖文報告 + 整改表")
+        self.btn_export_report.setProperty("teal", True)
+        self.btn_export_report.setEnabled(False)
+        self.btn_export_report.clicked.connect(self._on_export_inspection_report)
+        self.btn_export = QPushButton("匯出 CSV")
+        self.btn_export.setEnabled(False)
+        self.btn_export.clicked.connect(self.on_export_action)
+
+        top.addWidget(self.ref_path_edit)
+        top.addWidget(btn_ref)
+        top.addWidget(btn_run)
+        top.addWidget(self.btn_export_report)
+        top.addWidget(self.btn_export)
+        root.addLayout(top)
+
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+
+        # Left pane: Drop image queue
+        left = QWidget()
+        l_lay = QVBoxLayout(left)
+        l_lay.setContentsMargins(0, 0, 0, 0)
+        l_lay.addWidget(QLabel("待分析圖檔（支援照片 / PDF 藍圖 / CAD .dxf / TIFF）"))
+        self.img_list = DropFileListWidget(
+            SUPPORTED_DRAWING_EXTENSIONS,
+            placeholder="將現場巡查照片、PDF 工程圖或 CAD (.dxf)\n拖曳至此處，或點擊下方「匯入圖檔…」",
+        )
+        self.img_list.files_changed.connect(
+            lambda files: self.emit_count_summary(f"待篩選圖片：{len(files)} 張")
+        )
+        l_lay.addWidget(self.img_list, 1)
+        l_btns = QHBoxLayout()
+        btn_add = QPushButton("匯入圖片…")
+        btn_add.clicked.connect(self.on_import_action)
+        btn_clr = QPushButton("清空")
+        btn_clr.clicked.connect(self.img_list.clear_all)
+        l_btns.addWidget(btn_add)
+        l_btns.addWidget(btn_clr)
+        l_lay.addLayout(l_btns)
+        self.splitter.addWidget(left)
+
+        # Middle pane: Filter + Thumbnail grid + Results table
+        mid = QWidget()
+        m_lay = QVBoxLayout(mid)
+        m_lay.setContentsMargins(0, 0, 0, 0)
+        filt_row = QHBoxLayout()
+        filt_row.addWidget(QLabel("依結果篩選："))
+        self.bucket_combo = QComboBox()
+        self.bucket_combo.addItems(["全部", "命中", "存疑", "未命中"])
+        self.bucket_combo.currentTextChanged.connect(self._apply_filter)
+        filt_row.addWidget(self.bucket_combo)
+        filt_row.addStretch()
+        m_lay.addLayout(filt_row)
+
+        self.thumb_list = QListWidget()
+        self.thumb_list.setViewMode(QListWidget.ViewMode.IconMode)
+        self.thumb_list.setIconSize(QSize(96, 72))
+        self.thumb_list.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.thumb_list.setMaximumHeight(190)
+        self.thumb_list.currentRowChanged.connect(self._on_result_selected)
+        m_lay.addWidget(self.thumb_list)
+
+        self.table = QTableWidget(0, 5)
+        configure_accessible_table(self.table)
+        self.table.setHorizontalHeaderLabels(["圖片檔名", "分類", "相似度", "位置描述", "人工覆核"])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.table.horizontalHeader().setStretchLastSection(False)
+        self._apply_table_widths(11)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.currentCellChanged.connect(lambda r, *_: self._on_result_selected(r))
+        m_lay.addWidget(self.table, 1)
+        self.splitter.addWidget(mid)
+
+        # Right pane: Large image preview & human review
+        right = QGroupBox("圖片預覽與人工判定")
+        r_lay = QVBoxLayout(right)
+        self.preview_label = QLabel("選取圖片以檢視大圖")
+        self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview_label.setMinimumHeight(200)
+        self.preview_label.setStyleSheet("border: 1px solid #cbd5e1; background: #1e293b; color: #e2e8f0;")
+        r_lay.addWidget(self.preview_label)
+
+        r_form = QFormLayout()
+        self.lbl_bucket = QLabel("-")
+        self.lbl_severity = QLabel("-")
+        self.lbl_loc = QLabel("-")
+        self.reason_box = QTextEdit()
+        self.reason_box.setReadOnly(True)
+        self.reason_box.setMaximumHeight(95)
+        self.action_box = QTextEdit()
+        self.action_box.setReadOnly(True)
+        self.action_box.setMaximumHeight(68)
+        r_form.addRow("初篩判定：", self.lbl_bucket)
+        r_form.addRow("風險等級：", self.lbl_severity)
+        r_form.addRow("位置／點位：", self.lbl_loc)
+        r_form.addRow("分析與統計：", self.reason_box)
+        r_form.addRow("建議整改：", self.action_box)
+        r_lay.addLayout(r_form)
+
+        review_btns = QHBoxLayout()
+        self.btn_confirm_hit = QPushButton("人工確認：命中")
+        self.btn_confirm_hit.setEnabled(False)
+        self.btn_confirm_hit.clicked.connect(lambda: self._override_review("已核對－命中", "命中"))
+        self.btn_confirm_miss = QPushButton("人工確認：未命中")
+        self.btn_confirm_miss.setEnabled(False)
+        self.btn_confirm_miss.clicked.connect(lambda: self._override_review("已核對－未命中", "未命中"))
+        review_btns.addWidget(self.btn_confirm_hit)
+        review_btns.addWidget(self.btn_confirm_miss)
+        r_lay.addLayout(review_btns)
+        self.splitter.addWidget(right)
+
+        self.splitter.setSizes([225, 565, 335])
+        for i in range(self.splitter.count()):
+            self.splitter.widget(i).setMinimumWidth(140)
+        root.addWidget(self.splitter, 1)
+
+    def _apply_table_widths(self, font_pt: int) -> None:
+        scale = max(1.0, font_pt / 11.0)
+        widths = [180, 68, 70, 96, 125]
+        for idx, w in enumerate(widths):
+            self.table.setColumnWidth(idx, int(w * scale))
+
+    def on_font_changed(self, font_pt: int) -> None:
+        self._apply_table_widths(font_pt)
+
+    def reset_layout(self) -> None:
+        self.splitter.setSizes([225, 565, 335])
+
+    def _on_mode_changed(self) -> None:
+        mode = str(self.mode_combo.currentData() or "feature")
+        if mode == "property_inspection" and not self.desc_edit.text().strip():
+            self.desc_edit.setText("滲漏水、設備告警燈號、安全隱患與能耗異常")
+        elif mode == "engineering_drawing" and not self.desc_edit.text().strip():
+            self.desc_edit.setText("空調、IAQS感測器與控制盤點位清點及圖面缺失檢查")
+
+    def on_import_action(self) -> None:
+        files, _ = QFileDialog.getOpenFileNames(
+            self,
+            "選取待分析圖檔（照片／工程圖／CAD DXF／PDF）",
+            "",
+            "所有支援圖檔 (*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff *.dxf *.pdf);;CAD 工程圖 (*.dxf *.pdf);;圖片檔案 (*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff)",
+        )
+        if files:
+            self.img_list.add_paths(files)
+
+    def _on_pick_ref(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "選取參考圖片", "", "圖片檔案 (*.png *.jpg *.jpeg *.bmp *.webp)"
+        )
+        if path:
+            self.ref_path_edit.setText(path)
+
+    def on_load_sample_data(self) -> None:
+        img_dir = get_test_data_dir() / "module5_images"
+        if not img_dir.exists():
+            show_friendly_error(self, "找不到示範測試圖片", "請先執行示範測試資料生成。")
+            return
+        self.img_list.clear_all()
+        imgs = sorted(
+            p for p in img_dir.glob("*.png") if not p.name.startswith("reference_")
+        )
+        self.img_list.add_paths(imgs)
+        ref = img_dir / "reference_target.png"
+        if ref.exists():
+            self.ref_path_edit.setText(str(ref))
+            self.ref_path_edit.setCursorPosition(0)
+        self.desc_edit.setText("右上角紅色圓形接頭")
+        self.status_message.emit(f"已載入 {len(imgs)} 張示範設備面板圖片與 1 張參考圖。")
+
+    def on_run_action(self) -> None:
+        paths = self.img_list.get_file_paths()
+        desc = self.desc_edit.text().strip()
+        if not paths:
+            show_friendly_error(self, "尚未匯入圖片", "請先拖放或匯入要篩選的圖片。")
+            return
+        mode = str(self.mode_combo.currentData() or "feature")
+        if not desc and mode == "feature":
+            show_friendly_error(self, "尚未輸入目標結構描述", "請描述要找的結構（例如：右上角紅色圓形接頭）。")
+            return
+        ref = self.ref_path_edit.text().strip() or None
+        self.run_in_background(
+            self.service.inspect_batch,
+            paths,
+            desc,
+            reference_image_path=ref,
+            analysis_mode=mode,
+            on_success=self._on_inspect_done,
+            on_error=lambda err: show_friendly_error(self, "圖檔分析失敗", err),
+        )
+
+    def _on_inspect_done(self, results: List[ImageMatchResult]) -> None:
+        self._thumb_cache.clear()
+        self.results = results
+        self._apply_filter()
+        hits = sum(1 for r in results if r.bucket == "命中")
+        self.status_message.emit(f"圖片初篩完成：共 {len(results)} 張，命中 {hits} 張。")
+        self.emit_count_summary(f"圖片篩選：{len(results)} 張（命中 {hits}）")
+
+    def _get_cached_thumb(self, image_path: str) -> QIcon:
+        icon = self._thumb_cache.get(image_path)
+        if icon is not None:
+            return icon
+        pix = QPixmap(image_path)
+        icon = (
+            QIcon(
+                pix.scaled(
+                    96,
+                    72,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+            if not pix.isNull()
+            else QIcon()
+        )
+        self._thumb_cache[image_path] = icon
+        return icon
+
+    def _apply_filter(self, preserve_filename: str = "") -> None:
+        bucket = self.bucket_combo.currentText()
+        if bucket == "全部":
+            self._filtered_results = list(self.results)
+        else:
+            self._filtered_results = [r for r in self.results if r.bucket == bucket]
+
+        self.btn_export.setEnabled(bool(self.results))
+        self.btn_export_report.setEnabled(bool(self.results))
+        self.thumb_list.blockSignals(True)
+        self.table.blockSignals(True)
+        self.thumb_list.clear()
+        self.table.setRowCount(len(self._filtered_results))
+        target_row = 0
+        for idx, res in enumerate(self._filtered_results):
+            if preserve_filename and res.filename == preserve_filename:
+                target_row = idx
+            icon = self._get_cached_thumb(res.preview_image_path or res.image_path)
+            item = QListWidgetItem(icon, f"[{res.bucket}] {res.filename}")
+            self.thumb_list.addItem(item)
+
+            self.table.setItem(idx, 0, QTableWidgetItem(res.filename))
+            self.table.setItem(idx, 1, QTableWidgetItem(res.bucket))
+            self.table.setItem(idx, 2, QTableWidgetItem(f"{int(round(res.confidence * 100))}%"))
+            self.table.setItem(idx, 3, QTableWidgetItem(res.location_desc))
+            self.table.setItem(idx, 4, QTableWidgetItem(res.review_status))
+        self.thumb_list.blockSignals(False)
+        self.table.blockSignals(False)
+
+        if self._filtered_results:
+            self._on_result_selected(target_row)
+        else:
+            self._current_index = -1
+            self.btn_confirm_hit.setEnabled(False)
+            self.btn_confirm_miss.setEnabled(False)
+            self.preview_label.setPixmap(QPixmap())
+            self.preview_label.setText("此篩選分類下無圖片")
+            self.lbl_bucket.setText("-")
+            self.lbl_severity.setText("-")
+            self.lbl_loc.setText("-")
+            self.reason_box.clear()
+            self.action_box.clear()
+
+    def _on_result_selected(self, row: int) -> None:
+        if not (0 <= row < len(self._filtered_results)):
+            self._current_index = -1
+            self.btn_confirm_hit.setEnabled(False)
+            self.btn_confirm_miss.setEnabled(False)
+            return
+        self._current_index = row
+        # Keep thumbnail list and table strictly synchronized
+        self.thumb_list.blockSignals(True)
+        self.table.blockSignals(True)
+        self.thumb_list.setCurrentRow(row)
+        self.table.selectRow(row)
+        self.table.setCurrentCell(row, 0)
+        self.thumb_list.blockSignals(False)
+        self.table.blockSignals(False)
+
+        self.btn_confirm_hit.setEnabled(True)
+        self.btn_confirm_miss.setEnabled(True)
+
+        res = self._filtered_results[row]
+        pix = QPixmap(res.preview_image_path or res.image_path)
+        if not pix.isNull():
+            scaled = pix.scaled(300, 220, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            self.preview_label.setPixmap(scaled)
+        else:
+            self.preview_label.setText("無法載入圖片預覽")
+        self.lbl_bucket.setText(f"{res.bucket}（信心度 {int(round(res.confidence * 100))}%）")
+        self.lbl_severity.setText(res.severity)
+        self.lbl_loc.setText(res.location_desc)
+        full_reason = f"{res.structured_summary}\n\n{res.reason}".strip() if res.structured_summary else res.reason
+        self.reason_box.setPlainText(full_reason)
+        self.action_box.setPlainText(res.action_recommendation)
+
+    def _override_review(self, review_label: str, new_bucket: str) -> None:
+        row = self._current_index
+        if not (0 <= row < len(self._filtered_results)):
+            show_friendly_error(self, "尚未選取圖片", "請先在縮圖清單或表格中點選一張圖片，再按人工確認。")
+            return
+        res = self._filtered_results[row]
+        fname = res.filename
+        res.review_status = review_label
+        res.bucket = new_bucket
+        res.matched = new_bucket == "命中"
+        self._apply_filter(preserve_filename=fname)
+        self.status_message.emit(f"已更新「{fname}」人工判定為：{review_label}。")
+
+    def on_export_action(self) -> None:
+        if not self.results:
+            show_friendly_error(self, "尚無篩選結果", "請先執行圖片批次辨識再匯出結果。")
+            return
+        csv_p = self.service.export_results_csv(self.results, output_dir=get_exports_dir("image_finder"))
+        self._last_output_path = csv_p
+        show_export_success_dialog(
+            self,
+            "圖片篩選結果已匯出",
+            f"共匯出 {len(self.results)} 筆圖片篩選紀錄。\n檔案位置：{csv_p}",
+            primary_file=csv_p,
+        )
+
+    def _on_export_inspection_report(self) -> None:
+        if not self.results:
+            show_friendly_error(self, "尚無分析結果", "請先執行批次圖檔分析。")
+            return
+        mode = str(self.mode_combo.currentData() or "property_inspection")
+        title = f"{INSPECTION_MODES.get(mode, '圖檔分析')}報告"
+        self.run_in_background(
+            self.service.export_inspection_report,
+            self.results,
+            project_title=title,
+            analysis_mode=mode,
+            output_dir=get_exports_dir("inspection_reports"),
+            pass_callbacks=False,
+            on_success=self._on_report_exported,
+            on_error=lambda err: show_friendly_error(self, "匯出巡查報告失敗", err),
+        )
+
+    def _on_report_exported(self, paths: tuple[Path, Path, Path]) -> None:
+        docx_p, html_p, xlsx_p = paths
+        self._last_output_path = docx_p
+        self.status_message.emit("已產出客戶圖文巡查報告（Word + HTML）與內部整改追蹤表（Excel）。")
+        show_export_success_dialog(
+            self,
+            "巡查與工程圖報告已匯出",
+            f"已同步產出三份成品：\n• 客戶圖文報告 (Word)：{docx_p}\n• 網頁版預覽：{html_p}\n• 內部運作整改追蹤表 (Excel)：{xlsx_p}",
+            primary_file=docx_p,
+            preview_file=html_p,
+        )

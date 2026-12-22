@@ -1,0 +1,623 @@
+"""Modern 2026 native desktop window (Clean Branded Sidebar + Modern Header Bar + Split Views + StatusBar)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+from PySide6.QtCore import QSettings, QSize, Qt
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core.config import AppConfig
+from core.db import WorkbenchDB
+from core.embedding_adapter import EmbeddingAdapter
+from core.llm_adapter import LLMAdapter
+from core.paths import get_data_dir, get_exports_dir
+from core.video_adapter import VideoAdapter
+from services.doc_organizer import DocOrganizerService
+from services.image_finder import ImageFinderService
+from services.keyword_report import KeywordReportService
+from services.knowledge_base import KnowledgeBaseService
+from services.quote_generator import QuoteGeneratorService
+from services.video_studio import VideoStudioService
+from ui.icons import make_icon
+from ui.theme import DEFAULT_FONT_PT, FONT_STEPS_PT, apply_app_theme
+from ui.views.base_view import BaseModuleView, wait_for_retired_workers
+from ui.views.doc_organizer_view import DocOrganizerView
+from ui.views.home_view import HomeView
+from ui.views.image_finder_view import ImageFinderView
+from ui.views.keyword_report_view import KeywordReportView
+from ui.views.knowledge_base_view import KnowledgeBaseView
+from ui.views.quote_generator_view import QuoteGeneratorView
+from ui.views.task_log_view import TaskLogView
+from ui.views.video_studio_view import VideoStudioView
+from ui.widgets.settings_dialog import SettingsDialog, wait_for_orphan_probe_workers
+from ui.workers import TaskWorker
+
+
+class MainWindow(QMainWindow):
+    """Modern native PySide6 desktop workbench integrating all 6 business AI modules."""
+
+    def __init__(
+        self,
+        config: Optional[AppConfig] = None,
+        db_path: Optional[Path] = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.config = config or AppConfig.load()
+        self.db = WorkbenchDB(db_path=db_path)
+        self.llm = LLMAdapter(self.config)
+        self.embedding = EmbeddingAdapter(self.config)
+        self.video_adapter = VideoAdapter(self.config)
+        self._settings = QSettings("CompanyAIWorkbench", "DesktopApp")
+        self._dark_mode = bool(self._settings.value("dark_mode", False, type=bool))
+        saved_pt = int(self._settings.value("font_pt", DEFAULT_FONT_PT, type=int))
+        self._font_pt = saved_pt if saved_pt in FONT_STEPS_PT else DEFAULT_FONT_PT
+        self._active_workers: list[TaskWorker] = []
+        self._self_check_worker: Optional[TaskWorker] = None
+
+        self.setWindowTitle("企業 AI 辦公工作台 — AI Workbench Studio")
+        self.setWindowIcon(make_icon("brand", size=28))
+        self.resize(1380, 840)
+        self.setMinimumSize(1024, 680)
+
+        self._init_services_and_views()
+        self._init_central_layout()
+        self._init_menubar()
+        self._init_statusbar()
+        self._apply_theme_now()
+        self._refresh_mode_status()
+
+        # Select Home by default
+        self.navigate_to_module(0)
+
+    def _init_services_and_views(self) -> None:
+        self.doc_service = DocOrganizerService(self.llm, self.db)
+        self.kb_service = KnowledgeBaseService(self.db, self.llm, self.embedding)
+        self.report_service = KeywordReportService(self.llm, self.db)
+        self.quote_service = QuoteGeneratorService(self.db, self.llm, self.config)
+        self.image_service = ImageFinderService(self.llm, self.db)
+        self.video_service = VideoStudioService(self.llm, self.video_adapter, self.db)
+
+        self.home_view = HomeView(db=self.db)
+        self.doc_view = DocOrganizerView(self.doc_service)
+        self.kb_view = KnowledgeBaseView(self.kb_service)
+        self.report_view = KeywordReportView(
+            self.report_service, default_online=self.config.enable_web_search
+        )
+        self.quote_view = QuoteGeneratorView(self.quote_service, kb_service=self.kb_service)
+        self.image_view = ImageFinderView(self.image_service)
+        self.video_view = VideoStudioView(self.video_service)
+        self.task_log_view = TaskLogView(self.db)
+
+        # Ordered stack entries (indexed 0..7)
+        self.module_entries: list[tuple[str, BaseModuleView]] = [
+            ("工作台總覽", self.home_view),      # 0
+            ("報價方案", self.quote_view),       # 1
+            ("標書情報", self.report_view),      # 2
+            ("腳本剪輯", self.video_view),       # 3
+            ("工程巡查", self.image_view),       # 4
+            ("文檔歸檔", self.doc_view),         # 5
+            ("企業知識庫", self.kb_view),        # 6
+            ("工作紀錄", self.task_log_view),    # 7
+        ]
+        self._module_headers: list[tuple[str, str]] = [
+            ("工作台總覽", "依業務場景快速啟動：客戶商機、物業工程分析、內部資料管理"),
+            ("自動報價方案", "精準計價、正式 Word 報價單、專案套組、一鍵產出客戶方案書"),
+            ("行業標書情報雷達", "監控政府公開標書、澳門日報、文章視頻，自動評分摘要並一鍵推送"),
+            ("AI 腳本短片剪輯", "規劃每幕分鏡腳本，或匯入長影片由 AI 挑出業務精華並以 FFmpeg 一鍵剪成短片"),
+            ("物業巡查／工程圖分析", "支援現場照片、PDF 工程圖、CAD (.dxf) 審圖點位清點，匯出圖文巡查報告"),
+            ("文檔拆解歸檔", "批次讀取 Word / Excel / PDF / .doc，自動依公司歸檔並整理待辦"),
+            ("企業知識庫", "依部門權限安全檢索公司簡介、規章及產品型錄，每則回答嚴格附出處"),
+            ("歷史工作紀錄", "追蹤所有報價、標書簡報、巡查報告、短片及歸檔歷程，雙擊直接開啟成品"),
+        ]
+        self._sidebar_icon_names = [
+            "home", "quote", "radar", "video", "blueprint", "folder", "book", "history",
+        ]
+        self._sidebar_tooltips = [
+            "總覽首頁：即時掌握工作台狀態並一鍵進入各分類模組",
+            "報價方案：精準計價、正式 Word 報價單、客戶 AI 方案建議書",
+            "標書情報：政府標書、澳門日報、行業視頻監控推送",
+            "腳本剪輯：分鏡規劃、FFmpeg 精彩片段一鍵成片",
+            "工程巡查：現場照片、PDF、CAD(.dxf) 巡查審圖及圖文報告",
+            "文檔歸檔：拆看 Word / Excel / PDF / .doc 並依公司分資料夾",
+            "企業知識庫：讀入公司文件並以白話提問附原文出處",
+            "工作紀錄：查看歷史輸出並雙擊開啟檔案",
+        ]
+        # Grouped sidebar structure: (section_label_or_None, list of stack_indices or "settings")
+        self._sidebar_groups: list[tuple[str | None, list[int | str]]] = [
+            (None, [0]),
+            ("客戶商機", [1, 2, 3]),
+            ("物業工程", [4]),
+            ("內部資料", [5, 6]),
+            ("系統", [7, "settings"]),
+        ]
+        self._stack_to_sidebar_row: dict[int, int] = {}
+        self.report_view.online_toggled.connect(self._on_report_online_toggled)
+        self.report_view.send_to_video_studio.connect(self._on_send_materials_to_video_studio)
+
+        for _, view in self.module_entries:
+            view.status_message.connect(self._set_task_status)
+            view.count_summary.connect(self._set_count_summary)
+            view.task_started.connect(self._on_worker_started)
+            view.task_finished.connect(self._on_worker_finished)
+
+    def _init_central_layout(self) -> None:
+        central = QWidget()
+        outer = QHBoxLayout(central)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        # ---- Left Modern Branded Sidebar ----
+        self.sidebar_frame = QFrame()
+        self.sidebar_frame.setObjectName("SidebarContainer")
+        self.sidebar_frame.setFixedWidth(218)
+        sb_lay = QVBoxLayout(self.sidebar_frame)
+        sb_lay.setContentsMargins(0, 12, 0, 10)
+        sb_lay.setSpacing(6)
+
+        brand_row = QHBoxLayout()
+        brand_row.setContentsMargins(14, 2, 12, 10)
+        brand_row.setSpacing(10)
+        self.brand_icon_lbl = QLabel()
+        self.brand_icon_lbl.setPixmap(make_icon("brand", size=30).pixmap(30, 30))
+        brand_row.addWidget(self.brand_icon_lbl)
+        brand_txt = QVBoxLayout()
+        brand_txt.setSpacing(1)
+        b_title = QLabel("企業 AI 工作台")
+        b_title.setObjectName("BrandTitle")
+        b_sub = QLabel("AUTOMATION STUDIO")
+        b_sub.setObjectName("BrandSub")
+        brand_txt.addWidget(b_title)
+        brand_txt.addWidget(b_sub)
+        brand_row.addLayout(brand_txt, 1)
+        sb_lay.addLayout(brand_row)
+
+        self.sidebar = QListWidget()
+        self.sidebar.setObjectName("SidebarRail")
+        self.sidebar.setIconSize(QSize(18, 18))
+        self.sidebar.setSpacing(2)
+        self._stack_to_sidebar_row.clear()
+        for section_title, entries in self._sidebar_groups:
+            if section_title:
+                hdr = QListWidgetItem(section_title)
+                hdr.setFlags(Qt.ItemFlag.NoItemFlags)
+                hdr.setData(Qt.ItemDataRole.UserRole, "header")
+                hdr.setSizeHint(QSize(186, 26))
+                self.sidebar.addItem(hdr)
+            for target in entries:
+                if target == "settings":
+                    item = QListWidgetItem("系統設定…")
+                    item.setToolTip("公司抬頭、幣別、匯率、推送及 AI 連線設定")
+                    item.setData(Qt.ItemDataRole.UserRole, "settings")
+                    item.setSizeHint(QSize(186, 38))
+                    self.sidebar.addItem(item)
+                else:
+                    idx = int(target)
+                    title, _ = self.module_entries[idx]
+                    item = QListWidgetItem(title)
+                    item.setToolTip(self._sidebar_tooltips[idx])
+                    item.setData(Qt.ItemDataRole.UserRole, idx)
+                    item.setSizeHint(QSize(186, 38))
+                    self._stack_to_sidebar_row[idx] = self.sidebar.count()
+                    self.sidebar.addItem(item)
+
+        self.sidebar.currentRowChanged.connect(self._on_sidebar_changed)
+        self.home_view.navigate_to.connect(self.navigate_to_module)
+        sb_lay.addWidget(self.sidebar, 1)
+
+        outer.addWidget(self.sidebar_frame)
+
+        # ---- Right Main Area: Sleek Top Header Bar + Content Stack ----
+        right_col = QWidget()
+        rc_lay = QVBoxLayout(right_col)
+        rc_lay.setContentsMargins(0, 0, 0, 0)
+        rc_lay.setSpacing(0)
+
+        self.header_bar = QFrame()
+        self.header_bar.setObjectName("AppHeaderBar")
+        hb_lay = QHBoxLayout(self.header_bar)
+        hb_lay.setContentsMargins(16, 10, 16, 10)
+        hb_lay.setSpacing(8)
+
+        title_col = QVBoxLayout()
+        title_col.setSpacing(1)
+        self.lbl_page_title = QLabel("工作台總覽")
+        self.lbl_page_title.setObjectName("HeaderTitle")
+        self.lbl_page_sub = QLabel("")
+        self.lbl_page_sub.setObjectName("HeaderSubtitle")
+        title_col.addWidget(self.lbl_page_title)
+        title_col.addWidget(self.lbl_page_sub)
+        hb_lay.addLayout(title_col, 1)
+
+        self.btn_tb_stop = QPushButton("停止")
+        self.btn_tb_stop.setProperty("danger", True)
+        self.btn_tb_stop.setEnabled(False)
+        self.btn_tb_stop.setVisible(False)
+        self.btn_tb_stop.clicked.connect(self._cancel_active_task)
+        # Keep backward-compatible attribute name used by existing checks
+        self.act_tb_stop = self.btn_tb_stop
+
+        self.btn_tb_folder = QPushButton("輸出資料夾")
+        self.btn_tb_folder.setProperty("ghost", True)
+        self.btn_tb_folder.setToolTip("打開檔案總管檢視所有匯出成品")
+        self.btn_tb_folder.clicked.connect(self._open_exports_folder)
+
+        self.btn_tb_font_down = QPushButton("A-")
+        self.btn_tb_font_down.setProperty("ghost", True)
+        self.btn_tb_font_down.setToolTip("縮小介面字體")
+        self.btn_tb_font_down.clicked.connect(self.decrease_font_size)
+
+        self.btn_tb_font_up = QPushButton("A+")
+        self.btn_tb_font_up.setProperty("ghost", True)
+        self.btn_tb_font_up.setToolTip("放大介面字體")
+        self.btn_tb_font_up.clicked.connect(self.increase_font_size)
+
+        self.btn_tb_theme = QPushButton("深淺色")
+        self.btn_tb_theme.setProperty("ghost", True)
+        self.btn_tb_theme.setToolTip("切換明亮淺色／護眼深色主題")
+        self.btn_tb_theme.clicked.connect(self.toggle_theme)
+
+        self.btn_tb_help = QPushButton("說明")
+        self.btn_tb_help.setProperty("ghost", True)
+        self.btn_tb_help.clicked.connect(self._show_about)
+
+        for b in (
+            self.btn_tb_stop,
+            self.btn_tb_folder,
+            self.btn_tb_font_down,
+            self.btn_tb_font_up,
+            self.btn_tb_theme,
+            self.btn_tb_help,
+        ):
+            hb_lay.addWidget(b)
+
+        rc_lay.addWidget(self.header_bar)
+
+        # Central stacked module workspace
+        self.stack = QStackedWidget()
+        for _, view in self.module_entries:
+            self.stack.addWidget(view)
+        rc_lay.addWidget(self.stack, 1)
+
+        outer.addWidget(right_col, 1)
+        self.setCentralWidget(central)
+
+    def _init_menubar(self) -> None:
+        mb = self.menuBar()
+
+        # 檔案
+        m_file = mb.addMenu("檔案(&F)")
+        act_import = QAction("開啟／匯入檔案…", self)
+        act_import.setShortcut(QKeySequence("Ctrl+O"))
+        act_import.triggered.connect(lambda: self.current_view().on_import_action())
+        m_file.addAction(act_import)
+
+        act_save = QAction("儲存草稿", self)
+        act_save.setShortcut(QKeySequence("Ctrl+S"))
+        act_save.triggered.connect(lambda: self.current_view().on_save_draft())
+        m_file.addAction(act_save)
+
+        act_export = QAction("匯出目前結果", self)
+        act_export.triggered.connect(lambda: self.current_view().on_export_action())
+        m_file.addAction(act_export)
+
+        act_open_out = QAction("開啟輸出資料夾", self)
+        act_open_out.triggered.connect(self._open_exports_folder)
+        m_file.addAction(act_open_out)
+        m_file.addSeparator()
+
+        act_exit = QAction("結束程式", self)
+        act_exit.setShortcut(QKeySequence.StandardKey.Quit)
+        act_exit.triggered.connect(self.close)
+        m_file.addAction(act_exit)
+
+        # 編輯
+        m_edit = mb.addMenu("編輯(&E)")
+        act_run = QAction("開始執行目前模組", self)
+        act_run.setShortcut(QKeySequence("Ctrl+Return"))
+        act_run.triggered.connect(lambda: self.current_view().on_run_action())
+        m_edit.addAction(act_run)
+
+        act_stop = QAction("取消目前背景任務", self)
+        act_stop.triggered.connect(self._cancel_active_task)
+        m_edit.addAction(act_stop)
+
+        act_refresh = QAction("重新整理", self)
+        act_refresh.setShortcut(QKeySequence("F5"))
+        act_refresh.triggered.connect(lambda: self.current_view().on_refresh())
+        m_edit.addAction(act_refresh)
+
+        # 檢視
+        m_view = mb.addMenu("檢視(&V)")
+        act_theme = QAction("切換深淺色主題", self)
+        act_theme.triggered.connect(self.toggle_theme)
+        m_view.addAction(act_theme)
+
+        act_font_up = QAction("放大介面字體 (Ctrl+=)", self)
+        act_font_up.setShortcut(QKeySequence("Ctrl+="))
+        act_font_up.triggered.connect(self.increase_font_size)
+        m_view.addAction(act_font_up)
+
+        act_font_down = QAction("縮小介面字體 (Ctrl+-)", self)
+        act_font_down.setShortcut(QKeySequence("Ctrl+-"))
+        act_font_down.triggered.connect(self.decrease_font_size)
+        m_view.addAction(act_font_down)
+
+        act_reset = QAction("重設分割面板版面", self)
+        act_reset.triggered.connect(lambda: self.current_view().reset_layout())
+        m_view.addAction(act_reset)
+
+        # 工具
+        m_tools = mb.addMenu("工具(&T)")
+        act_selftest = QAction("連線與環境快速自檢", self)
+        act_selftest.triggered.connect(self._run_quick_self_check)
+        m_tools.addAction(act_selftest)
+
+        act_settings = QAction("系統設定…", self)
+        act_settings.triggered.connect(self.open_settings_dialog)
+        m_tools.addAction(act_settings)
+
+        # 說明
+        m_help = mb.addMenu("說明(&H)")
+        act_about = QAction("關於企業 AI 辦公工作台", self)
+        act_about.triggered.connect(self._show_about)
+        m_help.addAction(act_about)
+
+    def _init_statusbar(self) -> None:
+        sb = self.statusBar()
+        self.lbl_mode = QLabel()
+        self.lbl_model = QLabel()
+        self.lbl_task = QLabel("就緒")
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setFixedWidth(150)
+        self.progress_bar.setVisible(False)
+        self.lbl_count = QLabel("資料筆數：-")
+
+        sb.addWidget(self.lbl_mode)
+        sb.addWidget(QLabel("  ·  "))
+        sb.addWidget(self.lbl_model)
+        sb.addWidget(QLabel("  ·  "))
+        sb.addWidget(self.lbl_task, 1)
+        sb.addPermanentWidget(self.progress_bar)
+        sb.addPermanentWidget(self.lbl_count)
+
+    def _refresh_icons(self) -> None:
+        fg = "#94A3B8" if self._dark_mode else "#475569"
+        sel_fg = "#60A5FA" if self._dark_mode else "#2563EB"
+        cur_stack = self.stack.currentIndex() if hasattr(self, "stack") else 0
+        for row in range(self.sidebar.count()):
+            item = self.sidebar.item(row)
+            if item is None:
+                continue
+            target = item.data(Qt.ItemDataRole.UserRole)
+            if target == "settings":
+                item.setIcon(make_icon("settings", color=fg, size=18))
+            elif isinstance(target, int) and 0 <= target < len(self._sidebar_icon_names):
+                icon_name = self._sidebar_icon_names[target]
+                item.setIcon(make_icon(icon_name, color=sel_fg if target == cur_stack else fg, size=18))
+
+        self.btn_tb_folder.setIcon(make_icon("folder", color=fg, size=16))
+        self.btn_tb_theme.setIcon(make_icon("sun" if self._dark_mode else "moon", color=fg, size=16))
+        self.btn_tb_help.setIcon(make_icon("help", color=fg, size=16))
+        self.btn_tb_stop.setIcon(make_icon("stop", color="#DC2626", size=16))
+
+    def _refresh_mode_status(self) -> None:
+        ai_txt = f"AI：{self.config.llm_model_name}" if self.config.is_live_llm else "AI：離線示範"
+        web_on = self.report_view.online_check.isChecked()
+        web_txt = "外網搜尋：已開啟" if web_on else "外網搜尋：已關閉"
+        self.lbl_mode.setText(ai_txt)
+        self.lbl_model.setText(web_txt)
+
+    def current_view(self) -> BaseModuleView:
+        w = self.stack.currentWidget()
+        assert isinstance(w, BaseModuleView)
+        return w
+
+    def navigate_to_module(self, stack_index: int) -> None:
+        """Select a module cleanly by its stack index (0..len(module_entries)-1)."""
+        row = self._stack_to_sidebar_row.get(stack_index)
+        if row is not None:
+            self.sidebar.setCurrentRow(row)
+
+    def _on_sidebar_changed(self, row: int) -> None:
+        if row < 0:
+            return
+        item = self.sidebar.item(row)
+        if item is None:
+            return
+        target = item.data(Qt.ItemDataRole.UserRole)
+        if target == "header":
+            return
+        if target == "settings":
+            prev_stack = self.stack.currentIndex()
+            self.open_settings_dialog()
+            prev_row = self._stack_to_sidebar_row.get(prev_stack, 0)
+            self.sidebar.blockSignals(True)
+            self.sidebar.setCurrentRow(prev_row)
+            self.sidebar.blockSignals(False)
+            self._refresh_icons()
+            return
+        if not isinstance(target, int) or not (0 <= target < len(self.module_entries)):
+            return
+        self.stack.setCurrentIndex(target)
+        title, sub = self._module_headers[target]
+        self.lbl_page_title.setText(title)
+        self.lbl_page_sub.setText(sub)
+        self._refresh_icons()
+        view = self.current_view()
+        if view in (self.task_log_view, self.home_view):
+            view.on_refresh()
+        view.on_activated()
+
+    def _set_task_status(self, msg: str) -> None:
+        self.lbl_task.setText(msg)
+
+    def _set_count_summary(self, msg: str) -> None:
+        self.lbl_count.setText(msg)
+
+    def _on_report_online_toggled(self, enabled: bool) -> None:
+        self.config.enable_web_search = bool(enabled)
+        self._refresh_mode_status()
+
+    def _on_send_materials_to_video_studio(self, records: list, keywords: list) -> None:
+        self.navigate_to_module(3)
+        self.video_view.start_web_material_pipeline(records, keywords)
+
+    def _on_worker_started(self, worker: TaskWorker) -> None:
+        if worker not in self._active_workers:
+            self._active_workers.append(worker)
+        self.btn_tb_stop.setEnabled(True)
+        self.btn_tb_stop.setVisible(True)
+        self.progress_bar.setVisible(True)
+        self.progress_bar.setRange(0, 0)
+        worker.progress.connect(self._on_worker_progress)
+        worker.cancelled.connect(lambda: self._set_task_status("已取消背景任務。"))
+        worker.finished.connect(lambda w=worker: self._prune_worker(w))
+
+    def _prune_worker(self, worker: TaskWorker) -> None:
+        if worker in self._active_workers:
+            self._active_workers.remove(worker)
+        self._active_workers = [w for w in self._active_workers if w.isRunning()]
+        if not self._active_workers:
+            self.btn_tb_stop.setEnabled(False)
+            self.btn_tb_stop.setVisible(False)
+            self.progress_bar.setVisible(False)
+
+    def _on_worker_progress(self, cur: int, total: int, msg: str) -> None:
+        if total > 0:
+            self.progress_bar.setRange(0, total)
+            self.progress_bar.setValue(cur)
+        self.lbl_task.setText(msg)
+
+    def _on_worker_finished(self) -> None:
+        self._active_workers = [w for w in self._active_workers if w.isRunning()]
+        if not self._active_workers:
+            self.btn_tb_stop.setEnabled(False)
+            self.btn_tb_stop.setVisible(False)
+            self.progress_bar.setVisible(False)
+
+    def _cancel_active_task(self) -> None:
+        running = [w for w in self._active_workers if w.isRunning()]
+        if running:
+            for w in running:
+                w.request_cancel()
+            self._set_task_status(f"正在停止 {len(running)} 項背景任務…")
+
+    def closeEvent(self, event) -> None:
+        for w in list(self._active_workers):
+            if w.isRunning():
+                w.request_cancel()
+                w.wait(2000)
+        if self._self_check_worker and self._self_check_worker.isRunning():
+            self._self_check_worker.request_cancel()
+            self._self_check_worker.wait(1500)
+        for _, view in self.module_entries:
+            view.stop_active_worker(1500)
+        wait_for_orphan_probe_workers(5000)
+        wait_for_retired_workers(5000)
+        super().closeEvent(event)
+
+    def _open_exports_folder(self) -> None:
+        self.current_view().open_output_folder(get_exports_dir())
+
+    def open_settings_dialog(self) -> None:
+        dlg = SettingsDialog(self.config, self)
+        if dlg.exec():
+            self.llm._client = None
+            self.embedding._client = None
+            self.report_view.online_check.setChecked(self.config.enable_web_search)
+            for _, view in self.module_entries:
+                view.on_config_changed()
+            self._refresh_mode_status()
+            self._set_task_status("已儲存模型與系統設定。")
+
+    def _run_quick_self_check(self) -> None:
+        if self._self_check_worker and self._self_check_worker.isRunning():
+            return
+        self._set_task_status("正在執行連線與環境自檢…")
+        worker = TaskWorker(self.llm.test_connection, pass_callbacks=False)
+        self._self_check_worker = worker
+        worker.finished_ok.connect(self._on_self_check_done)
+        worker.failed.connect(lambda err: self._on_self_check_done((False, err)))
+        self._on_worker_started(worker)
+        worker.start()
+
+    def _on_self_check_done(self, res: tuple[bool, str]) -> None:
+        _ok, msg = res
+        db_ok = self.db.db_path.exists()
+        self._set_task_status("系統自檢完成。")
+        QMessageBox.information(
+            self,
+            "系統自檢報告",
+            f"運行模式：{self.config.mode_label}\n"
+            f"模型連線：{msg}\n"
+            f"本地資料庫：{'正常' if db_ok else '未初始化'} ({self.db.db_path})\n"
+            f"資料目錄：{get_data_dir()}",
+        )
+
+    def _apply_theme_now(self) -> None:
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            apply_app_theme(app, dark=self._dark_mode, font_pt=self._font_pt)
+        scale = max(1.0, self._font_pt / 11.0)
+        self.sidebar_frame.setFixedWidth(int(214 * scale))
+        for i in range(self.sidebar.count()):
+            it = self.sidebar.item(i)
+            is_hdr = it.data(Qt.ItemDataRole.UserRole) == "header"
+            it.setSizeHint(QSize(int(184 * scale), int((26 if is_hdr else 38) * scale)))
+        self._refresh_icons()
+        for _, view in self.module_entries:
+            view.on_font_changed(self._font_pt)
+        self._settings.setValue("dark_mode", self._dark_mode)
+        self._settings.setValue("font_pt", self._font_pt)
+
+    def increase_font_size(self) -> None:
+        idx = FONT_STEPS_PT.index(self._font_pt) if self._font_pt in FONT_STEPS_PT else 1
+        if idx < len(FONT_STEPS_PT) - 1:
+            self._font_pt = FONT_STEPS_PT[idx + 1]
+            self._apply_theme_now()
+            self._set_task_status(f"介面字體已調整為 {self._font_pt}pt。")
+
+    def decrease_font_size(self) -> None:
+        idx = FONT_STEPS_PT.index(self._font_pt) if self._font_pt in FONT_STEPS_PT else 1
+        if idx > 0:
+            self._font_pt = FONT_STEPS_PT[idx - 1]
+            self._apply_theme_now()
+            self._set_task_status(f"介面字體已調整為 {self._font_pt}pt。")
+
+    def toggle_theme(self) -> None:
+        self._dark_mode = not self._dark_mode
+        self._apply_theme_now()
+        self._set_task_status("已切換為深色護眼主題。" if self._dark_mode else "已切換為現代淺色主題。")
+
+    def _show_about(self) -> None:
+        QMessageBox.information(
+            self,
+            "30 秒上手指南 — 企業 AI 辦公工作台",
+            "歡迎使用！無需懂 AI 指令即可完成企業自動化日常任務：\n\n"
+            "【核心業務模組】\n"
+            "• 報價方案：匯入自有價目表並指定參考報價單範本（Word / Excel），精算多幣別報價及產出客戶提案書。\n"
+            "• 標書情報：自動監控政府公開標書、日報文章及行業視頻，整理簡報並一鍵推送。\n"
+            "• 工程巡查：分析現場照片、PDF 藍圖、CAD (.dxf) 工程圖，產出圖文巡查報告及內部整改追蹤表。\n"
+            "• 腳本剪輯：生成分鏡腳本，或匯入長影片由 AI 挑出業務精華並以 FFmpeg 一鍵剪成短片。\n"
+            "• 文檔歸檔／企業知識庫：支援 .doc/.docx/.xlsx/.pdf 拆解歸檔及部門權限問答。\n\n"
+            "【常用操作】\n"
+            "• 點擊右上角「輸出資料夾」直接打開所有匯出成品；「A+ / A-」可隨時縮放字體，「深淺色」可切換護眼模式。",
+        )

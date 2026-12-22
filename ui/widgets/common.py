@@ -1,0 +1,315 @@
+"""Shared native desktop widgets: StepGuideBar, Drag-and-Drop file list with empty hint, OS reveal, friendly alerts."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Iterable, List, Set
+
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QDragEnterEvent, QDropEvent, QPainter, QPalette, QPen
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QLabel,
+    QLayout,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QMessageBox,
+    QSizePolicy,
+    QStyle,
+    QTableWidget,
+    QWidget,
+)
+
+
+def reveal_in_file_manager(path: Path | str) -> None:
+    """Open a file or folder in Windows Explorer / macOS Finder / Linux file manager."""
+    p = Path(path)
+    if not p.exists():
+        return
+    if sys.platform == "win32":
+        if p.is_file():
+            subprocess.Popen(["explorer", "/select,", str(p)])
+        else:
+            os.startfile(str(p))  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        if p.is_file():
+            subprocess.Popen(["open", "-R", str(p)])
+        else:
+            subprocess.Popen(["open", str(p)])
+    else:
+        target = p.parent if p.is_file() else p
+        subprocess.Popen(["xdg-open", str(target)])
+
+
+def show_friendly_error(parent: QWidget | None, title: str, detail: str, next_step: str = "") -> None:
+    """Show a plain-language desktop error dialog without exposing raw Python tracebacks."""
+    msg = detail.strip() or "操作未完成，請檢查輸入內容或檔案狀態。"
+    if next_step:
+        msg = f"{msg}\n\n建議下一步：{next_step}"
+    QMessageBox.warning(parent, title, msg)
+
+
+def show_export_success_dialog(
+    parent: QWidget | None,
+    title: str,
+    summary: str,
+    primary_file: Path | str,
+    preview_file: Path | str | None = None,
+) -> None:
+    """Show a native desktop completion dialog with direct Open File / Open Folder actions."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Information)
+    box.setWindowTitle(title)
+    box.setText(summary)
+    btn_open = box.addButton("開啟匯出檔案", QMessageBox.ButtonRole.ActionRole)
+    btn_preview = (
+        box.addButton("開啟網頁版預覽", QMessageBox.ButtonRole.ActionRole)
+        if preview_file
+        else None
+    )
+    btn_folder = box.addButton("開啟所在資料夾", QMessageBox.ButtonRole.ActionRole)
+    box.addButton("確定", QMessageBox.ButtonRole.AcceptRole)
+    box.exec()
+    clicked = box.clickedButton()
+    if clicked is btn_open:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(primary_file).resolve())))
+    elif btn_preview is not None and clicked is btn_preview and preview_file:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(preview_file).resolve())))
+    elif clicked is btn_folder:
+        reveal_in_file_manager(primary_file)
+
+
+def configure_accessible_table(table: QTableWidget) -> None:
+    """Apply senior-friendly ergonomics to native QTableWidget: alternating rows and comfortable row height."""
+    table.setAlternatingRowColors(True)
+    table.verticalHeader().setDefaultSectionSize(34)
+    table.verticalHeader().setVisible(False)
+    table.setWordWrap(False)
+
+
+def create_step_guide(steps_text: str) -> QLabel:
+    """Create a calm, high-contrast 1-2-3 desktop operation guide strip."""
+    lbl = QLabel(steps_text)
+    lbl.setObjectName("StepGuideLabel")
+    lbl.setWordWrap(True)
+    return lbl
+
+
+class FlowLayout(QLayout):
+    """Responsive wrapping layout so toolbar controls never cause horizontal overflow at 14-16pt fonts."""
+
+    def __init__(self, parent: QWidget | None = None, margin: int = 0, h_spacing: int = 8, v_spacing: int = 6) -> None:
+        super().__init__(parent)
+        self._items = []
+        self._h_space = h_spacing
+        self._v_space = v_spacing
+        self.setContentsMargins(margin, margin, margin, margin)
+
+    def __del__(self) -> None:
+        while self._items:
+            self.takeAt(0)
+
+    def addItem(self, item) -> None:
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index: int):
+        if 0 <= index < len(self._items):
+            return self._items[index]
+        return None
+
+    def takeAt(self, index: int):
+        if 0 <= index < len(self._items):
+            return self._items.pop(index)
+        return None
+
+    def expandingDirections(self) -> Qt.Orientation:
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        return self._do_layout(QRect(0, 0, width, 0), test_only=True)
+
+    def setGeometry(self, rect: QRect) -> None:
+        super().setGeometry(rect)
+        self._do_layout(rect, test_only=False)
+
+    def sizeHint(self) -> QSize:
+        return self.minimumSize()
+
+    def minimumSize(self) -> QSize:
+        size = QSize()
+        for item in self._items:
+            w = item.widget()
+            if w is not None and not w.isVisibleTo(self.parentWidget()):
+                continue
+            size = size.expandedTo(item.minimumSize())
+        m = self.contentsMargins()
+        size += QSize(m.left() + m.right(), m.top() + m.bottom())
+        return size
+
+    def _do_layout(self, rect: QRect, test_only: bool) -> int:
+        m = self.contentsMargins()
+        effective = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+        x = effective.x()
+        y = effective.y()
+        line_height = 0
+
+        for item in self._items:
+            w = item.widget()
+            if w is not None and not w.isVisibleTo(self.parentWidget()):
+                continue
+            hint = item.sizeHint()
+            next_x = x + hint.width() + self._h_space
+            if next_x - self._h_space > effective.right() and line_height > 0:
+                x = effective.x()
+                y = y + line_height + self._v_space
+                next_x = x + hint.width() + self._h_space
+                line_height = 0
+            if not test_only:
+                item.setGeometry(QRect(QPoint(x, y), hint))
+            x = next_x
+            line_height = max(line_height, hint.height())
+        return y + line_height - rect.y() + m.bottom()
+
+
+class DropFileListWidget(QListWidget):
+    """Native list widget supporting Drag & Drop of files/folders with clear visual empty-state guidance."""
+
+    files_changed = Signal(list)
+
+    def __init__(
+        self,
+        allowed_extensions: Set[str],
+        placeholder: str = "將檔案或資料夾拖曳至此處\n或點擊上方「匯入」按鈕選取檔案",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.allowed_extensions = {e.lower() for e in allowed_extensions}
+        self._placeholder = placeholder
+        self.setAcceptDrops(True)
+        self.setAlternatingRowColors(True)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._show_context_menu)
+        self.setToolTip(placeholder.replace("\n", " "))
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        if self.count() == 0:
+            painter = QPainter(self.viewport())
+            painter.save()
+            rect = self.viewport().rect().adjusted(10, 10, -10, -10)
+            pen = QPen(QColor("#94A3B8"), 1.5, Qt.PenStyle.DashLine)
+            painter.setPen(pen)
+            painter.drawRoundedRect(rect, 6, 6)
+            text_color = self.palette().color(QPalette.ColorRole.WindowText)
+            text_color.setAlpha(185)
+            painter.setPen(text_color)
+            painter.drawText(
+                rect.adjusted(10, 10, -10, -10),
+                Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
+                self._placeholder,
+            )
+            painter.restore()
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            super().dragMoveEvent(event)
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        if not event.mimeData().hasUrls():
+            super().dropEvent(event)
+            return
+        paths: List[Path] = []
+        for url in event.mimeData().urls():
+            local = url.toLocalFile()
+            if local:
+                paths.append(Path(local))
+        self.add_paths(paths)
+        event.acceptProposedAction()
+
+    def add_paths(self, paths: Iterable[Path | str]) -> int:
+        existing = set(self.get_file_paths())
+        added = 0
+        for raw in paths:
+            p = Path(raw)
+            if p.is_dir():
+                for child in sorted(p.rglob("*")):
+                    if child.is_file() and child.suffix.lower() in self.allowed_extensions:
+                        s = str(child.resolve())
+                        if s not in existing:
+                            self._append_item(child)
+                            existing.add(s)
+                            added += 1
+            elif p.is_file():
+                if not self.allowed_extensions or p.suffix.lower() in self.allowed_extensions:
+                    s = str(p.resolve())
+                    if s not in existing:
+                        self._append_item(p)
+                        existing.add(s)
+                        added += 1
+        if added:
+            self.files_changed.emit(self.get_file_paths())
+        self.viewport().update()
+        return added
+
+    def _append_item(self, path: Path) -> None:
+        display = f"{path.name}  [{path.parent.name}]"
+        item = QListWidgetItem(display)
+        item.setData(Qt.ItemDataRole.UserRole, str(path.resolve()))
+        item.setToolTip(str(path.resolve()))
+        self.addItem(item)
+
+    def get_file_paths(self) -> List[str]:
+        return [
+            str(self.item(i).data(Qt.ItemDataRole.UserRole))
+            for i in range(self.count())
+        ]
+
+    def remove_selected(self) -> None:
+        for item in self.selectedItems():
+            self.takeItem(self.row(item))
+        self.files_changed.emit(self.get_file_paths())
+        self.viewport().update()
+
+    def clear_all(self) -> None:
+        self.clear()
+        self.files_changed.emit([])
+        self.viewport().update()
+
+    def _show_context_menu(self, pos) -> None:
+        menu = QMenu(self)
+        item = self.itemAt(pos)
+        if item is not None:
+            act_open = QAction("開啟原檔位置", self)
+            act_open.triggered.connect(
+                lambda: reveal_in_file_manager(item.data(Qt.ItemDataRole.UserRole))
+            )
+            menu.addAction(act_open)
+
+            act_remove = QAction("移除選取項目", self)
+            act_remove.triggered.connect(self.remove_selected)
+            menu.addAction(act_remove)
+            menu.addSeparator()
+
+        act_clear = QAction("清空清單", self)
+        act_clear.triggered.connect(self.clear_all)
+        menu.addAction(act_clear)
+        menu.exec(self.mapToGlobal(pos))
