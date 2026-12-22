@@ -252,7 +252,12 @@ class DropFileListWidget(QListWidget):
             p = Path(raw)
             if p.is_dir():
                 for child in sorted(p.rglob("*")):
-                    if child.is_file() and child.suffix.lower() in self.allowed_extensions:
+                    if not child.is_file():
+                        continue
+                    rel_parts = child.relative_to(p).parts
+                    if any(part.startswith(".") for part in rel_parts) or child.name.startswith("~$"):
+                        continue
+                    if child.suffix.lower() in self.allowed_extensions:
                         s = str(child.resolve())
                         if s not in existing:
                             self._append_item(child)

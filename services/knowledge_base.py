@@ -10,7 +10,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from core.db import WorkbenchDB
 from core.embedding_adapter import EmbeddingAdapter, cosine_similarity
-from core.file_parsers import parse_document
+from core.file_parsers import SUPPORTED_DOC_EXTENSIONS, parse_document
 from core.llm_adapter import LLMAdapter
 
 
@@ -151,6 +151,58 @@ class KnowledgeBaseService:
             return ROLE_PERMISSIONS[role]
         # Custom role sees public + its own role
         return ["public", role] if role else ["public"]
+
+    @staticmethod
+    def collect_supported_files(folder_path: Path | str) -> tuple[List[Path], int]:
+        """Recursively scan a folder for all supported KB documents, skipping temp/hidden files.
+
+        Returns (supported_files, skipped_count).
+        """
+        root = Path(folder_path)
+        if not root.exists() or not root.is_dir():
+            return [], 0
+        supported: List[Path] = []
+        skipped = 0
+        for child in sorted(root.rglob("*")):
+            if not child.is_file():
+                continue
+            rel_parts = child.relative_to(root).parts
+            if any(part.startswith(".") for part in rel_parts) or child.name.startswith("~$"):
+                skipped += 1
+                continue
+            if child.suffix.lower() in SUPPORTED_DOC_EXTENSIONS:
+                supported.append(child)
+            else:
+                skipped += 1
+        return supported, skipped
+
+    def index_folder(
+        self,
+        folder_path: Path | str,
+        access_role: str = "public",
+        progress_cb: Optional[Callable[[int, int, str], None]] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
+    ) -> Dict[str, Any]:
+        """Recursively find all supported documents in a folder and index them into the knowledge base."""
+        supported, skipped = self.collect_supported_files(folder_path)
+        if not supported:
+            return {
+                "indexed_docs": 0,
+                "total_chunks": 0,
+                "scanned_files": 0,
+                "skipped_files": skipped,
+                "warnings": [f"資料夾中未找到支援的文件格式（已略過 {skipped} 個其他檔案）。"],
+            }
+        pairs = [(p, access_role) for p in supported]
+        summary = self.index_files(
+            pairs,
+            is_demo=False,
+            progress_cb=progress_cb,
+            cancel_check=cancel_check,
+        )
+        summary["scanned_files"] = len(supported)
+        summary["skipped_files"] = skipped
+        return summary
 
     def index_files(
         self,

@@ -27,7 +27,6 @@ from PySide6.QtWidgets import (
 )
 
 from core.file_parsers import SUPPORTED_DOC_EXTENSIONS
-from core.paths import get_test_data_dir
 from services.knowledge_base import KnowledgeAnswer, KnowledgeBaseService
 from ui.views.base_view import BaseModuleView
 from ui.widgets.common import (
@@ -61,30 +60,30 @@ class KnowledgeBaseView(BaseModuleView):
 
         root.addWidget(
             create_step_guide(
-                "操作步驟：1. 左側選好檔案並按「讓系統讀入這些檔案」  →  "
-                "2. 上方選好「我的部門身分」並直接打字問問題  →  3. 按藍色「查詢記憶庫」，右側會顯示出自哪份文件"
+                "操作步驟：1. 左側點擊「選擇資料夾並自動讀入…」或選取／拖曳文件加入知識庫  →  "
+                "2. 上方選好「查詢部門權限」並直接輸入問題  →  3. 按藍色「查詢知識庫」，右側會顯示出自哪份文件"
             )
         )
 
         # Top query / role bar (responsive wrap so 16pt font never overflows)
         top = FlowLayout(h_spacing=8, v_spacing=6)
-        role_lbl = QLabel("試用權限視角（演示用）：")
-        role_lbl.setToolTip("本機原型供測試不同部門的檢索隔離效果；正式上線將串接公司帳號登入驗證。")
+        role_lbl = QLabel("查詢部門權限：")
+        role_lbl.setToolTip("依所選部門權限篩選可查詢的公司內部文件。")
         top.addWidget(role_lbl)
         self.query_role_combo = QComboBox()
         for label, code in ROLE_ITEMS:
             self.query_role_combo.addItem(label, code)
-        self.query_role_combo.setToolTip("切換不同部門視角測試權限隔離（正式版將依員工登入帳號自動綁定）")
+        self.query_role_combo.setToolTip("依所選部門權限檢索對應可視範圍的公司文件")
         top.addWidget(self.query_role_combo)
 
         top.addWidget(QLabel("問題："))
         self.question_edit = QLineEdit()
         self.question_edit.setMinimumWidth(260)
-        self.question_edit.setPlaceholderText("直接輸入白話問題，例如：請問公司保固期是多久？")
+        self.question_edit.setPlaceholderText("直接輸入問題，例如：合約交期、產品規格或報帳規定…")
         self.question_edit.returnPressed.connect(self.on_run_action)
         top.addWidget(self.question_edit)
 
-        self.btn_ask = QPushButton("查詢記憶庫")
+        self.btn_ask = QPushButton("查詢知識庫")
         self.btn_ask.setProperty("primary", True)
         self.btn_ask.clicked.connect(self.on_run_action)
         top.addWidget(self.btn_ask)
@@ -107,18 +106,24 @@ class KnowledgeBaseView(BaseModuleView):
 
         self.drop_list = DropFileListWidget(
             SUPPORTED_DOC_EXTENSIONS,
-            placeholder="將公司文件拖曳至此處\n或點擊下方「選擇文件…」按鈕",
+            placeholder="將公司文件或整個資料夾拖曳至此處\n或點擊下方「選擇資料夾並自動讀入…」",
         )
-        self.drop_list.setMaximumHeight(130)
+        self.drop_list.setMaximumHeight(125)
         left_lay.addWidget(self.drop_list)
 
+        self.btn_pick_folder = QPushButton("選擇資料夾並自動讀入…")
+        self.btn_pick_folder.setProperty("teal", True)
+        self.btn_pick_folder.setToolTip("選取資料夾後自動遞迴掃描並將所有支援格式（Word / Excel / PDF / TXT / MD / CSV）一併記進知識庫")
+        self.btn_pick_folder.clicked.connect(self.on_import_folder_action)
+        left_lay.addWidget(self.btn_pick_folder)
+
         ingest_btns = QHBoxLayout()
-        btn_pick = QPushButton("選擇文件…")
-        btn_pick.clicked.connect(self.on_import_action)
-        btn_index = QPushButton("讓系統讀入這些檔案")
-        btn_index.clicked.connect(self._on_index_clicked)
-        ingest_btns.addWidget(btn_pick)
-        ingest_btns.addWidget(btn_index)
+        self.btn_pick_files = QPushButton("選擇文件…")
+        self.btn_pick_files.clicked.connect(self.on_import_action)
+        self.btn_index = QPushButton("讀入上方清單檔案")
+        self.btn_index.clicked.connect(self._on_index_clicked)
+        ingest_btns.addWidget(self.btn_pick_files)
+        ingest_btns.addWidget(self.btn_index)
         left_lay.addLayout(ingest_btns)
 
         left_lay.addWidget(QLabel("系統已讀入的公司文件："))
@@ -134,19 +139,15 @@ class KnowledgeBaseView(BaseModuleView):
         self.doc_table.customContextMenuRequested.connect(self._show_doc_context_menu)
         left_lay.addWidget(self.doc_table, 1)
 
-        # Single-doc removal, demo cleanup, and destructive Clear KB separated cleanly
+        # Single-doc removal and destructive Clear KB
         bottom_btns = FlowLayout(h_spacing=6, v_spacing=4)
         self.btn_remove_selected = QPushButton("移除選取文件")
-        self.btn_remove_selected.setToolTip("只從記憶庫移除上方目前選取的這份文件")
+        self.btn_remove_selected.setToolTip("只從知識庫移除上方目前選取的這份文件")
         self.btn_remove_selected.clicked.connect(self._on_remove_selected_doc)
-        self.btn_remove_demo = QPushButton("移除示範文件")
-        self.btn_remove_demo.setToolTip("只刪除帶有 [示範] 標記的練習檔案，保留您匯入的公司正式文件")
-        self.btn_remove_demo.clicked.connect(self._on_remove_demo_docs)
         btn_clear_kb = QPushButton("清空全部文件")
         btn_clear_kb.setProperty("danger", True)
         btn_clear_kb.clicked.connect(self._on_clear_kb)
         bottom_btns.addWidget(self.btn_remove_selected)
-        bottom_btns.addWidget(self.btn_remove_demo)
         bottom_btns.addWidget(btn_clear_kb)
         left_lay.addLayout(bottom_btns)
         self.splitter.addWidget(left)
@@ -203,23 +204,14 @@ class KnowledgeBaseView(BaseModuleView):
     def refresh_doc_table(self) -> None:
         docs = self.service.db.list_kb_documents()
         self.doc_table.setRowCount(len(docs))
-        demo_count = 0
         for r, d in enumerate(docs):
-            is_demo = bool(d.get("is_demo", 0))
-            if is_demo:
-                demo_count += 1
-            disp_name = f"[示範] {d['filename']}" if is_demo else d["filename"]
-            name_item = QTableWidgetItem(disp_name)
+            name_item = QTableWidgetItem(d["filename"])
             name_item.setData(Qt.ItemDataRole.UserRole, int(d["doc_id"]))
             self.doc_table.setItem(r, 0, name_item)
             self.doc_table.setItem(r, 1, QTableWidgetItem(ROLE_LABEL_MAP.get(d["access_role"], d["access_role"])))
             self.doc_table.setItem(r, 2, QTableWidgetItem(str(d["chunk_count"])))
-        self.btn_remove_demo.setEnabled(demo_count > 0)
-        self.btn_remove_demo.setVisible(demo_count > 0)
         self.btn_remove_selected.setEnabled(len(docs) > 0)
-        self.emit_count_summary(
-            f"知識庫已讀入：{len(docs)} 份" + (f"（含示範 {demo_count} 份）" if demo_count else "")
-        )
+        self.emit_count_summary(f"知識庫已讀入：{len(docs)} 份")
 
     def _on_remove_selected_doc(self) -> None:
         row = self.doc_table.currentRow()
@@ -248,18 +240,46 @@ class KnowledgeBaseView(BaseModuleView):
         menu.addAction(act_del)
         menu.exec(self.doc_table.viewport().mapToGlobal(pos))
 
-    def _on_remove_demo_docs(self) -> None:
-        removed = self.service.db.delete_demo_kb_documents()
-        self.refresh_doc_table()
-        self.status_message.emit(f"已移除 {removed} 份示範練習文件，公司正式文件不受影響。")
-
     def on_refresh(self) -> None:
         self.refresh_doc_table()
+
+    def on_import_folder_action(self) -> None:
+        folder = QFileDialog.getExistingDirectory(
+            self,
+            "選取要自動掃描並加入知識庫的資料夾",
+            "",
+        )
+        if not folder:
+            return
+        self.import_folder_into_kb(Path(folder))
+
+    def import_folder_into_kb(self, folder_path: Path | str) -> None:
+        """Scan a folder recursively and automatically index all supported documents into the KB."""
+        folder = Path(folder_path)
+        supported, skipped = self.service.collect_supported_files(folder)
+        if not supported:
+            show_friendly_error(
+                self,
+                "資料夾無支援文件",
+                f"在「{folder.name}」及其子資料夾中未找到可讀入的文件格式（支援：.txt / .md / .csv / .doc / .docx / .xlsx / .pdf；已略過 {skipped} 個其他檔案）。",
+            )
+            return
+        role = str(self.ingest_role_combo.currentData() or "public")
+        self.status_message.emit(
+            f"已從「{folder.name}」找到 {len(supported)} 份支援文件（略過 {skipped} 份非支援檔），正在自動寫入知識庫…"
+        )
+        self.run_in_background(
+            self.service.index_folder,
+            folder,
+            access_role=role,
+            on_success=self._on_index_done,
+            on_error=lambda err: show_friendly_error(self, "資料夾批次建立索引失敗", err),
+        )
 
     def on_import_action(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
             self,
-            "選取要加入記憶庫的文件",
+            "選取要加入知識庫的文件",
             "",
             "支援文檔 (*.txt *.md *.csv *.doc *.docx *.xlsx *.pdf);;所有檔案 (*.*)",
         )
@@ -269,7 +289,7 @@ class KnowledgeBaseView(BaseModuleView):
     def _on_index_clicked(self) -> None:
         paths = self.drop_list.get_file_paths()
         if not paths:
-            show_friendly_error(self, "尚未選擇文件", "請先拖放或選取至少一份文件再建立索引。")
+            show_friendly_error(self, "尚未選擇文件", "請先拖放、選取檔案，或點擊「選擇資料夾並自動讀入…」。")
             return
         role = str(self.ingest_role_combo.currentData() or "public")
         pairs = [(p, role) for p in paths]
@@ -283,7 +303,9 @@ class KnowledgeBaseView(BaseModuleView):
     def _on_index_done(self, summary: dict) -> None:
         self.drop_list.clear_all()
         self.refresh_doc_table()
-        msg = f"索引完成：共 {summary['indexed_docs']} 份文件、{summary['total_chunks']} 個片段。"
+        msg = f"索引完成：共讀入 {summary['indexed_docs']} 份文件、{summary['total_chunks']} 個知識片段。"
+        if summary.get("skipped_files"):
+            msg += f"（自動略過 {summary['skipped_files']} 個不支援檔案）"
         if summary.get("warnings"):
             msg += f"（{len(summary['warnings'])} 個提醒）"
         self.status_message.emit(msg)
@@ -295,32 +317,6 @@ class KnowledgeBaseView(BaseModuleView):
             self.answer_browser.clear()
             self.cite_table.setRowCount(0)
             self.snippet_viewer.clear()
-
-    def on_load_sample_data(self) -> None:
-        kb_dir = get_test_data_dir() / "module2_kb"
-        if not kb_dir.exists():
-            show_friendly_error(self, "找不到示範知識庫資料", "請先執行示範測試資料生成。")
-            return
-        pairs = []
-        for role in ("public", "hr", "finance"):
-            rdir = kb_dir / role
-            if rdir.exists():
-                for f in sorted(rdir.iterdir()):
-                    if f.is_file() and f.suffix.lower() in SUPPORTED_DOC_EXTENSIONS:
-                        pairs.append((f, role))
-        if not pairs:
-            show_friendly_error(self, "示範資料夾為空", "未在 module2_kb 中找到測試文件。")
-            return
-        self.run_in_background(
-            self.service.index_files,
-            pairs,
-            is_demo=True,
-            on_success=lambda s: (
-                self._on_index_done(s),
-                self.question_edit.setText("請問 IAQS 空氣品質監測器的原廠保固期是多久？"),
-            ),
-            on_error=lambda err: show_friendly_error(self, "載入示範資料失敗", err),
-        )
 
     def on_run_action(self) -> None:
         q = self.question_edit.text().strip()

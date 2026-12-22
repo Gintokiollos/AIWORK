@@ -10,7 +10,15 @@ from typing import Any, Dict
 from dotenv import dotenv_values, load_dotenv
 
 from core.paths import get_env_file_path
+from core.secret_store import decrypt_secret, encrypt_secret, is_encrypted_secret
 from core.version import DEFAULT_UPDATE_REPO
+
+SECRET_ENV_KEYS = (
+    "LLM_API_KEY",
+    "EMBEDDING_API_KEY",
+    "VIDEO_API_KEY",
+    "UPDATE_GITHUB_TOKEN",
+)
 
 
 @dataclass
@@ -111,9 +119,11 @@ class AppConfig:
             # Explicit system environment variables always override .env; empty .env values fall back to default
             env_val = os.environ.get(key, "").strip()
             if env_val != "":
-                return env_val
+                return decrypt_secret(env_val) if key in SECRET_ENV_KEYS else env_val
             val = file_values.get(key, "").strip()
-            return val if val != "" else default
+            if val != "":
+                return decrypt_secret(val) if key in SECRET_ENV_KEYS else val
+            return default
 
         def get_int(key: str, default: int) -> int:
             try:
@@ -128,7 +138,7 @@ class AppConfig:
                 return default
 
         ai_mode = "mock" if force_mock else get("AI_MODE", "auto")
-        return cls(
+        cfg = cls(
             ai_mode=ai_mode,
             llm_base_url=get("LLM_BASE_URL", "https://api.openai.com/v1"),
             llm_api_key=get("LLM_API_KEY", ""),
@@ -152,6 +162,22 @@ class AppConfig:
             update_github_token=get("UPDATE_GITHUB_TOKEN", ""),
             auto_check_updates=get("AUTO_CHECK_UPDATES", "true").strip().lower() not in ("0", "false", "no", "off"),
         )
+        # Auto-migrate any plaintext API keys in the default runtime .env to DPAPI encrypted storage
+        if (
+            env_path is None
+            and not force_mock
+            and target.exists()
+            and not os.environ.get("PYTEST_CURRENT_TEST")
+            and any(
+                file_values.get(k, "").strip() and not is_encrypted_secret(file_values.get(k, ""))
+                for k in SECRET_ENV_KEYS
+            )
+        ):
+            try:
+                cfg.save_to_env(target)
+            except Exception:
+                pass
+        return cfg
 
     def save_to_env(self, env_path: Path | None = None) -> Path:
         """Persist configuration safely to local .env file (escaping #, quotes, and stripping newlines)."""
@@ -190,9 +216,10 @@ class AppConfig:
             "UPDATE_GITHUB_TOKEN": str(self.update_github_token or "").replace("\r", "").replace("\n", "").strip(),
             "AUTO_CHECK_UPDATES": "true" if self.auto_check_updates else "false",
         }
-        lines = ["# 本機環境設定檔（由桌面工作台自動儲存）"]
+        lines = ["# 本機環境設定檔（由桌面工作台自動儲存，金鑰已以系統級 DPAPI 加密保護）"]
         for k, v in env_updates.items():
-            lines.append(f"{k}={_fmt_env(v)}")
+            disk_val = encrypt_secret(v) if (k in SECRET_ENV_KEYS and v) else v
+            lines.append(f"{k}={_fmt_env(disk_val)}")
         lines.append("")
         target.write_text("\n".join(lines), encoding="utf-8")
         for k, v in env_updates.items():

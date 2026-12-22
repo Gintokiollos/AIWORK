@@ -137,19 +137,20 @@ def test_p0_regressions_image_sync_report_sort_mode_switch_online_toggle_and_kb_
     assert win.report_view.records_table.rowCount() == 0
     assert win.report_view.btn_export.isEnabled() is False
 
-    # ---- P0-5: Demo KB docs tagged [示範] and removable without touching real docs ----
-    real_doc = tmp_path / "real_company_doc.txt"
-    real_doc.write_text("公司正式文件：產品標準交期為 14 個工作天。", encoding="utf-8")
-    demo_doc = ensure_test_data / "module2_kb" / "public" / "company_handbook.md"
-    win.kb_service.index_files([(real_doc, "public")], is_demo=False)
-    win.kb_service.index_files([(demo_doc, "public")], is_demo=True)
+    # ---- P0-5: Clean production KB view (no demo buttons) + folder auto-index ----
+    kb_folder = tmp_path / "kb_company_folder"
+    (kb_folder / "sub").mkdir(parents=True)
+    (kb_folder / "real_company_doc.txt").write_text("公司正式文件：產品標準交期為 14 個工作天。", encoding="utf-8")
+    (kb_folder / "sub" / "policy.md").write_text("# 政策\n差旅報帳需於 7 日內提交。", encoding="utf-8")
+    (kb_folder / "ignored.bin").write_bytes(b"\x00\x01\x02")
+    (kb_folder / "~$locked.docx").write_bytes(b"temp")
+    assert not hasattr(win.kb_view, "btn_remove_demo")
+    summary = win.kb_service.index_folder(kb_folder, access_role="public")
+    assert summary["indexed_docs"] == 2
+    assert summary["skipped_files"] == 2
     win.kb_view.refresh_doc_table()
     names = [win.kb_view.doc_table.item(r, 0).text() for r in range(win.kb_view.doc_table.rowCount())]
-    assert any(n.startswith("[示範] ") for n in names)
-    assert any(n == "real_company_doc.txt" for n in names)
-    win.kb_view._on_remove_demo_docs()
-    remaining = [d["filename"] for d in win.db.list_kb_documents()]
-    assert remaining == ["real_company_doc.txt"]
+    assert sorted(names) == ["policy.md", "real_company_doc.txt"]
 
     # ---- P1 CSV heuristic regression: po_sensors_q2.csv must not be classified as company "品項" ----
     po_csv = ensure_test_data / "module1_docs" / "po_sensors_q2.csv"

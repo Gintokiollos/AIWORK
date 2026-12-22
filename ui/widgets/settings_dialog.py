@@ -124,7 +124,7 @@ class SettingsDialog(QDialog):
         it_tab = QWidget()
         it_lay = QVBoxLayout(it_tab)
 
-        it_warn = QLabel("提醒：本頁供資訊人員設定 AI 模型連線，一般同仁請勿隨意修改。")
+        it_warn = QLabel("提醒：本頁供資訊人員設定 AI 模型連線；儲存時所有 API 金鑰與權杖將自動以 Windows DPAPI 系統級加密存入 .env，不會以明文保存。")
         it_warn.setObjectName("WarningBanner")
         it_warn.setWordWrap(True)
         it_lay.addWidget(it_warn)
