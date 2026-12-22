@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlparse
 
-from core.paths import get_exports_dir
+from core.paths import get_app_root, get_exports_dir, get_resource_root, hidden_subprocess_kwargs
 from core.sanitize import is_safe_http_url, safe_float, safe_int, sanitize_filename_with_ext
 
 
@@ -59,8 +59,20 @@ class HighlightReelResult:
     clip_count: int = 0
 
 
+def _find_bundled_or_path_bin(name: str) -> Optional[str]:
+    """Locate a CLI binary bundled inside app_root/bin or resource_root/bin before falling back to PATH."""
+    exe_names = [f"{name}.exe", name] if sys.platform == "win32" else [name]
+    for base in (get_app_root(), get_resource_root()):
+        for sub in ("bin", ""):
+            for fname in exe_names:
+                cand = (base / sub / fname) if sub else (base / fname)
+                if cand.is_file():
+                    return str(cand)
+    return shutil.which(name)
+
+
 def find_ffmpeg_bins() -> tuple[Optional[str], Optional[str]]:
-    return shutil.which("ffmpeg"), shutil.which("ffprobe")
+    return _find_bundled_or_path_bin("ffmpeg"), _find_bundled_or_path_bin("ffprobe")
 
 
 def probe_video_info(video_path: Path | str) -> Dict[str, Any]:
@@ -78,7 +90,7 @@ def probe_video_info(video_path: Path | str) -> Dict[str, Any]:
         "-show_format", "-show_streams",
         str(p),
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20, check=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20, check=True, **hidden_subprocess_kwargs())
     data = json.loads(proc.stdout or "{}")
     duration = float(data.get("format", {}).get("duration", 0.0) or 0.0)
     width, height = 1280, 720
@@ -384,7 +396,7 @@ def render_highlight_reel(
             else:
                 cmd += ["-an"]
             cmd.append(str(part_p))
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120, **hidden_subprocess_kwargs())
             if proc.returncode != 0 or not part_p.exists():
                 return HighlightReelResult(
                     success=False,
@@ -413,7 +425,7 @@ def render_highlight_reel(
                 "-c", "copy",
                 str(out_mp4),
             ]
-            proc = subprocess.run(cmd_concat, capture_output=True, text=True, timeout=120)
+            proc = subprocess.run(cmd_concat, capture_output=True, text=True, timeout=120, **hidden_subprocess_kwargs())
             if proc.returncode != 0 or not out_mp4.exists():
                 return HighlightReelResult(
                     success=False,
@@ -438,10 +450,10 @@ _MAX_DIRECT_VIDEO_BYTES = 150 * 1024 * 1024  # 150 MB safety cap
 
 
 def _find_ytdlp_cmd() -> Optional[List[str]]:
-    exe = shutil.which("yt-dlp")
+    exe = _find_bundled_or_path_bin("yt-dlp")
     if exe:
         return [exe]
-    if importlib.util.find_spec("yt_dlp") is not None:
+    if not getattr(sys, "frozen", False) and importlib.util.find_spec("yt_dlp") is not None:
         return [sys.executable, "-m", "yt_dlp"]
     return None
 
@@ -492,7 +504,7 @@ def extract_video_keyframes(
             str(out_jpg),
         ]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=25, **hidden_subprocess_kwargs())
             if proc.returncode == 0 and out_jpg.exists() and out_jpg.stat().st_size > 0:
                 frames.append((ts, out_jpg))
         except Exception:
@@ -577,7 +589,7 @@ def download_public_video(url: str, output_dir: Optional[Path] = None) -> tuple[
         clean_url,
     ]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180, **hidden_subprocess_kwargs())
         if proc.returncode != 0:
             return False, f"下載影片失敗：{proc.stderr[-240:]}", None, None
         mp4s = sorted(out_dir.glob(f"online_{stamp}*.mp4"))

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from core.config import AppConfig
-from core.paths import get_exports_dir
+from core.paths import get_exports_dir, hidden_subprocess_kwargs
 from core.sanitize import is_safe_http_url, safe_float, safe_int, sanitize_filename_with_ext
 from core.video_clipper import find_ffmpeg_bins, probe_video_info
 
@@ -534,7 +534,7 @@ class VideoAdapter:
         else:
             cmd += ["-an"]
         cmd.append(str(dest_mp4))
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90, **hidden_subprocess_kwargs())
         if proc.returncode == 0 and dest_mp4.exists() and dest_mp4.stat().st_size > 0:
             return dest_mp4
         return None
@@ -606,7 +606,7 @@ class VideoAdapter:
                         "-pix_fmt", "yuv420p", "-an",
                         str(np),
                     ]
-                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90, **hidden_subprocess_kwargs())
                 if proc.returncode != 0 and any_has_audio:
                     # Fallback with silent stereo audio if input audio stream was malformed
                     cmd_fb = [
@@ -621,7 +621,7 @@ class VideoAdapter:
                         "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
                         str(np),
                     ]
-                    proc = subprocess.run(cmd_fb, capture_output=True, text=True, timeout=90)
+                    proc = subprocess.run(cmd_fb, capture_output=True, text=True, timeout=90, **hidden_subprocess_kwargs())
                 if proc.returncode == 0 and np.exists():
                     norm_files.append(np)
 
@@ -643,6 +643,7 @@ class VideoAdapter:
                 capture_output=True,
                 text=True,
                 timeout=90,
+                **hidden_subprocess_kwargs(),
             )
             if proc_cat.returncode != 0 or not out_mp4.exists():
                 shutil.copy2(norm_files[0], out_mp4)

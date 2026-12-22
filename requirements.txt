@@ -7,4 +7,5 @@ python-docx>=1.1.0
 pypdf>=4.0.0
 Pillow>=10.0.0
 Jinja2>=3.1.0
+ezdxf>=1.1.0
 pytest>=8.0.0

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import os
+import sys
+import tempfile
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QSettings, QSize, Qt
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtCore import QSettings, QSize, QTimer, QUrl, Qt
+from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -27,7 +30,15 @@ from core.config import AppConfig
 from core.db import WorkbenchDB
 from core.embedding_adapter import EmbeddingAdapter
 from core.llm_adapter import LLMAdapter
-from core.paths import get_data_dir, get_exports_dir
+from core.paths import get_app_root, get_data_dir, get_exports_dir
+from core.updater import (
+    ReleaseInfo,
+    check_for_update,
+    download_update_package,
+    extract_update_zip_safe,
+    launch_hidden_windows_updater,
+)
+from core.version import APP_EXECUTABLE_NAME, APP_VERSION
 from core.video_adapter import VideoAdapter
 from services.doc_organizer import DocOrganizerService
 from services.image_finder import ImageFinderService
@@ -71,6 +82,9 @@ class MainWindow(QMainWindow):
         self._font_pt = saved_pt if saved_pt in FONT_STEPS_PT else DEFAULT_FONT_PT
         self._active_workers: list[TaskWorker] = []
         self._self_check_worker: Optional[TaskWorker] = None
+        self._update_check_worker: Optional[TaskWorker] = None
+        self._update_download_worker: Optional[TaskWorker] = None
+        self._available_release: Optional[ReleaseInfo] = None
 
         self.setWindowTitle("企業 AI 辦公工作台 — AI Workbench Studio")
         self.setWindowIcon(make_icon("brand", size=28))
@@ -86,6 +100,10 @@ class MainWindow(QMainWindow):
 
         # Select Home by default
         self.navigate_to_module(0)
+
+        # Silently check GitHub Releases for newer versions shortly after launch (skip in offscreen tests)
+        if self.config.auto_check_updates and os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
+            QTimer.singleShot(1500, self._check_updates_silently)
 
     def _init_services_and_views(self) -> None:
         self.doc_service = DocOrganizerService(self.llm, self.db)
@@ -182,7 +200,7 @@ class MainWindow(QMainWindow):
         brand_txt.setSpacing(1)
         b_title = QLabel("企業 AI 工作台")
         b_title.setObjectName("BrandTitle")
-        b_sub = QLabel("AUTOMATION STUDIO")
+        b_sub = QLabel(f"AUTOMATION STUDIO · v{APP_VERSION}")
         b_sub.setObjectName("BrandSub")
         brand_txt.addWidget(b_title)
         brand_txt.addWidget(b_sub)
@@ -246,6 +264,12 @@ class MainWindow(QMainWindow):
         title_col.addWidget(self.lbl_page_sub)
         hb_lay.addLayout(title_col, 1)
 
+        self.btn_tb_update = QPushButton("立即更新")
+        self.btn_tb_update.setProperty("teal", True)
+        self.btn_tb_update.setVisible(False)
+        self.btn_tb_update.setToolTip("發現 GitHub 遠端新版本，點擊立即查看更新內容並下載安裝")
+        self.btn_tb_update.clicked.connect(self._on_update_button_clicked)
+
         self.btn_tb_stop = QPushButton("停止")
         self.btn_tb_stop.setProperty("danger", True)
         self.btn_tb_stop.setEnabled(False)
@@ -279,6 +303,7 @@ class MainWindow(QMainWindow):
         self.btn_tb_help.clicked.connect(self._show_about)
 
         for b in (
+            self.btn_tb_update,
             self.btn_tb_stop,
             self.btn_tb_folder,
             self.btn_tb_font_down,
@@ -376,6 +401,10 @@ class MainWindow(QMainWindow):
 
         # 說明
         m_help = mb.addMenu("說明(&H)")
+        self.act_check_update = QAction("檢查遠端更新…", self)
+        self.act_check_update.triggered.connect(lambda: self.check_for_updates(silent=False))
+        m_help.addAction(self.act_check_update)
+        m_help.addSeparator()
         act_about = QAction("關於企業 AI 辦公工作台", self)
         act_about.triggered.connect(self._show_about)
         m_help.addAction(act_about)
@@ -417,6 +446,7 @@ class MainWindow(QMainWindow):
         self.btn_tb_theme.setIcon(make_icon("sun" if self._dark_mode else "moon", color=fg, size=16))
         self.btn_tb_help.setIcon(make_icon("help", color=fg, size=16))
         self.btn_tb_stop.setIcon(make_icon("stop", color="#DC2626", size=16))
+        self.btn_tb_update.setIcon(make_icon("download", color="#FFFFFF", size=16))
 
     def _refresh_mode_status(self) -> None:
         ai_txt = f"AI：{self.config.llm_model_name}" if self.config.is_live_llm else "AI：離線示範"
@@ -528,6 +558,10 @@ class MainWindow(QMainWindow):
         if self._self_check_worker and self._self_check_worker.isRunning():
             self._self_check_worker.request_cancel()
             self._self_check_worker.wait(1500)
+        for upd_w in (self._update_check_worker, self._update_download_worker):
+            if upd_w and upd_w.isRunning():
+                upd_w.request_cancel()
+                upd_w.wait(1500)
         for _, view in self.module_entries:
             view.stop_active_worker(1500)
         wait_for_orphan_probe_workers(5000)
@@ -607,10 +641,178 @@ class MainWindow(QMainWindow):
         self._apply_theme_now()
         self._set_task_status("已切換為深色護眼主題。" if self._dark_mode else "已切換為現代淺色主題。")
 
+    def _check_updates_silently(self) -> None:
+        self.check_for_updates(silent=True)
+
+    def check_for_updates(self, silent: bool = False) -> None:
+        """Query GitHub Releases in the background; reveal Update button when a newer version is available."""
+        if self._update_check_worker and self._update_check_worker.isRunning():
+            return
+        if not silent:
+            self._set_task_status("正在向 GitHub 檢查遠端更新…")
+        worker = TaskWorker(
+            check_for_update,
+            self.config.update_repo,
+            APP_VERSION,
+            pass_callbacks=False,
+        )
+        self._update_check_worker = worker
+        worker.finished_ok.connect(lambda res, s=silent: self._on_update_check_done(s, res))
+        worker.failed.connect(lambda err, s=silent: self._on_update_check_done(s, (False, err, None)))
+        if not silent:
+            self._on_worker_started(worker)
+        worker.start()
+
+    def _on_update_check_done(
+        self,
+        silent: bool,
+        result: tuple[bool, str, Optional[ReleaseInfo]],
+    ) -> None:
+        has_update, msg, release = result
+        if has_update and release is not None:
+            self._available_release = release
+            self.btn_tb_update.setText(f"發現新版本 v{release.version}（更新）")
+            tip = f"{release.title}\n目前版本：v{APP_VERSION} → 最新版本：v{release.version}"
+            if release.asset_name:
+                tip += f"\n更新包：{release.asset_name}（{release.size_mb_label}）"
+            self.btn_tb_update.setToolTip(tip)
+            self.btn_tb_update.setVisible(True)
+            self._set_task_status(f"偵測到新版本 v{release.version}，可點擊右上角按鈕立即更新。")
+            if not silent:
+                self._on_update_button_clicked()
+            return
+
+        self._available_release = None
+        self.btn_tb_update.setVisible(False)
+        if not silent:
+            self._set_task_status(msg)
+            QMessageBox.information(self, "檢查更新結果", msg)
+
+    def _on_update_button_clicked(self) -> None:
+        release = self._available_release
+        if release is None:
+            self.check_for_updates(silent=False)
+            return
+        if self._update_download_worker and self._update_download_worker.isRunning():
+            QMessageBox.information(self, "正在下載更新", "系統正在背景下載更新檔，請稍候完成。")
+            return
+
+        notes_preview = (release.notes or "（此版本未填寫更新說明）").strip()
+        if len(notes_preview) > 600:
+            notes_preview = notes_preview[:600] + "\n…"
+
+        is_frozen = bool(getattr(sys, "frozen", False))
+        can_auto_apply = is_frozen and sys.platform == "win32" and release.has_zip_package
+
+        detail_lines = [
+            f"目前版本：v{APP_VERSION}",
+            f"最新版本：v{release.version}（{release.title}）",
+        ]
+        if release.asset_name:
+            detail_lines.append(f"更新檔案：{release.asset_name}（{release.size_mb_label}）")
+        detail_lines.append("")
+        detail_lines.append("【更新內容】")
+        detail_lines.append(notes_preview)
+        detail_lines.append("")
+        if can_auto_apply:
+            detail_lines.append(
+                "點擊「Yes」將自動於背景下載並無縫覆蓋更新（自動保留您的 .env 設定與 data/ 資料），"
+                "完成後自動重新啟動程式。"
+            )
+        else:
+            detail_lines.append(
+                "點擊「Yes」將開啟 GitHub 發佈頁面下載最新版安裝包。"
+            )
+
+        reply = QMessageBox.question(
+            self,
+            f"發現新版本 v{release.version}",
+            "\n".join(detail_lines),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        if not can_auto_apply:
+            QDesktopServices.openUrl(QUrl(release.html_url))
+            return
+
+        self._start_in_app_update(release)
+
+    def _start_in_app_update(self, release: ReleaseInfo) -> None:
+        self.btn_tb_update.setEnabled(False)
+        self.btn_tb_update.setText(f"正在下載 v{release.version}…")
+        self._set_task_status(f"正在下載更新 v{release.version}…")
+
+        def _job(progress_cb=None, is_cancelled=None) -> tuple[Path, Path]:
+            staging_root = Path(tempfile.mkdtemp(prefix=f"aiwork_update_{release.version}_"))
+            zip_path = download_update_package(
+                release,
+                staging_root,
+                progress_cb=progress_cb,
+                is_cancelled=is_cancelled,
+            )
+            if progress_cb:
+                progress_cb(95, 100, "下載完成，正在驗證並解壓縮更新檔案…")
+            payload_dir = extract_update_zip_safe(zip_path, staging_root / "extracted")
+            return staging_root, payload_dir
+
+        worker = TaskWorker(_job, pass_callbacks=True)
+        self._update_download_worker = worker
+        worker.finished_ok.connect(self._on_update_package_ready)
+        worker.failed.connect(self._on_update_download_failed)
+        worker.cancelled.connect(self._on_update_download_cancelled)
+        self._on_worker_started(worker)
+        worker.start()
+
+    def _on_update_package_ready(self, paths: tuple[Path, Path]) -> None:
+        staging_root, payload_dir = paths
+        exe_name = Path(sys.executable).name if getattr(sys, "frozen", False) else APP_EXECUTABLE_NAME
+        try:
+            launch_hidden_windows_updater(
+                source_payload_dir=payload_dir,
+                target_app_dir=get_app_root(),
+                staging_root_dir=staging_root,
+                exe_name=exe_name,
+            )
+        except Exception as exc:
+            self._on_update_download_failed(f"啟動自動更新程序失敗：{exc}")
+            return
+
+        QMessageBox.information(
+            self,
+            "更新準備就緒",
+            "新版程式已下載完成！點擊「確定」後系統將自動關閉並完成背景更新與重新啟動。",
+        )
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
+
+    def _on_update_download_failed(self, err: str) -> None:
+        rel = self._available_release
+        self.btn_tb_update.setEnabled(True)
+        if rel:
+            self.btn_tb_update.setText(f"發現新版本 v{rel.version}（更新）")
+        self._set_task_status(f"下載更新失敗：{err}")
+        QMessageBox.warning(
+            self,
+            "下載更新失敗",
+            f"自動下載更新失敗：{err}\n\n您可稍後再試，或至 GitHub 發佈頁面手動下載最新版本。",
+        )
+
+    def _on_update_download_cancelled(self) -> None:
+        rel = self._available_release
+        self.btn_tb_update.setEnabled(True)
+        if rel:
+            self.btn_tb_update.setText(f"發現新版本 v{rel.version}（更新）")
+        self._set_task_status("已取消更新下載。")
+
     def _show_about(self) -> None:
         QMessageBox.information(
             self,
-            "30 秒上手指南 — 企業 AI 辦公工作台",
+            f"30 秒上手指南 — 企業 AI 辦公工作台 (v{APP_VERSION})",
+            f"版本：v{APP_VERSION}（遠端更新倉庫：{self.config.update_repo}）\n\n"
             "歡迎使用！無需懂 AI 指令即可完成企業自動化日常任務：\n\n"
             "【核心業務模組】\n"
             "• 報價方案：匯入自有價目表並指定參考報價單範本（Word / Excel），精算多幣別報價及產出客戶提案書。\n"
@@ -619,5 +821,6 @@ class MainWindow(QMainWindow):
             "• 腳本剪輯：生成分鏡腳本，或匯入長影片由 AI 挑出業務精華並以 FFmpeg 一鍵剪成短片。\n"
             "• 文檔歸檔／企業知識庫：支援 .doc/.docx/.xlsx/.pdf 拆解歸檔及部門權限問答。\n\n"
             "【常用操作】\n"
-            "• 點擊右上角「輸出資料夾」直接打開所有匯出成品；「A+ / A-」可隨時縮放字體，「深淺色」可切換護眼模式。",
+            "• 點擊右上角「輸出資料夾」直接打開所有匯出成品；「A+ / A-」可隨時縮放字體，「深淺色」可切換護眼模式。\n"
+            "• 每次發佈新版本時，右上角會自動出現「發現新版本（更新）」按鈕，也可隨時從「說明 → 檢查遠端更新…」檢查。",
         )

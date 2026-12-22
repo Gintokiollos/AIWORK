@@ -1,0 +1,366 @@
+"""GitHub Releases remote update checker and zero-CMD Windows in-place updater."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from core.paths import hidden_subprocess_kwargs
+from core.sanitize import is_safe_http_url
+from core.version import APP_EXECUTABLE_NAME, APP_VERSION, DEFAULT_UPDATE_REPO
+
+_MAX_UPDATE_PACKAGE_BYTES = 1024 * 1024 * 1024  # 1 GB cap
+
+
+@dataclass
+class ReleaseInfo:
+    """Metadata describing a published GitHub Release."""
+
+    version: str
+    tag_name: str
+    title: str
+    notes: str
+    html_url: str
+    asset_name: str = ""
+    asset_url: str = ""
+    asset_size: int = 0
+    published_at: str = ""
+
+    @property
+    def has_zip_package(self) -> bool:
+        return bool(self.asset_url and self.asset_name.lower().endswith(".zip"))
+
+    @property
+    def size_mb_label(self) -> str:
+        if self.asset_size <= 0:
+            return "未知大小"
+        return f"{self.asset_size / (1024 * 1024):.1f} MB"
+
+
+def normalize_version_str(raw: str) -> str:
+    txt = (raw or "").strip()
+    if txt.lower().startswith("v"):
+        txt = txt[1:].strip()
+    return txt
+
+
+def parse_version_tuple(raw: str) -> tuple[int, ...]:
+    """Parse a semantic version like 'v1.2.3' or '1.2.3-beta.1' into a comparable integer tuple."""
+    clean = normalize_version_str(raw)
+    if not clean:
+        return (0,)
+    # Drop pre-release / build suffix for base numeric tuple
+    base = re.split(r"[-+]", clean, maxsplit=1)[0]
+    nums = [int(m) for m in re.findall(r"\d+", base)]
+    return tuple(nums) if nums else (0,)
+
+
+def is_newer_version(latest: str, current: str = APP_VERSION) -> bool:
+    """Return True iff `latest` is strictly newer than `current`."""
+    t_lat = parse_version_tuple(latest)
+    t_cur = parse_version_tuple(current)
+    max_len = max(len(t_lat), len(t_cur))
+    p_lat = t_lat + (0,) * (max_len - len(t_lat))
+    p_cur = t_cur + (0,) * (max_len - len(t_cur))
+    if p_lat != p_cur:
+        return p_lat > p_cur
+    # If numeric parts are equal, a stable release (no '-') is newer than a pre-release (has '-')
+    lat_pre = "-" in normalize_version_str(latest)
+    cur_pre = "-" in normalize_version_str(current)
+    return (not lat_pre) and cur_pre
+
+
+def _pick_best_windows_asset(assets: list[dict[str, Any]]) -> tuple[str, str, int]:
+    """Choose the best Windows zip package (preferred) or exe asset from a GitHub Release."""
+    zips: list[tuple[int, str, str, int]] = []
+    exes: list[tuple[str, str, int]] = []
+    for a in assets:
+        if not isinstance(a, dict):
+            continue
+        name = str(a.get("name") or "").strip()
+        url = str(a.get("browser_download_url") or "").strip()
+        size = int(a.get("size") or 0)
+        if not name or not is_safe_http_url(url):
+            continue
+        low = name.lower()
+        if low.endswith(".zip"):
+            score = 0
+            if "win" in low:
+                score += 20
+            if "aiwork" in low:
+                score += 10
+            zips.append((score, name, url, size))
+        elif low.endswith(".exe"):
+            exes.append((name, url, size))
+    if zips:
+        zips.sort(key=lambda x: x[0], reverse=True)
+        _, name, url, size = zips[0]
+        return name, url, size
+    if exes:
+        return exes[0]
+    return "", "", 0
+
+
+def check_for_update(
+    repo: str = DEFAULT_UPDATE_REPO,
+    current_version: str = APP_VERSION,
+    api_base: str = "https://api.github.com",
+    timeout: int = 10,
+) -> tuple[bool, str, Optional[ReleaseInfo]]:
+    """Query GitHub Releases API for the latest release and compare against `current_version`."""
+    clean_repo = (repo or DEFAULT_UPDATE_REPO).strip().strip("/")
+    if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", clean_repo):
+        return False, "遠端更新倉庫設定格式無效（應為 owner/repo）。", None
+
+    endpoint = f"{api_base.rstrip('/')}/repos/{clean_repo}/releases/latest"
+    if not is_safe_http_url(endpoint):
+        return False, "遠端更新網址協定無效。", None
+
+    req = urllib.request.Request(
+        endpoint,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": f"AIWORK-Updater/{normalize_version_str(current_version)}",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read(2 * 1024 * 1024).decode("utf-8", errors="replace")
+        data = json.loads(raw) if raw.strip() else {}
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return False, f"目前已是最新版本（v{normalize_version_str(current_version)}），遠端尚未發佈新版本。", None
+        return False, f"檢查更新失敗（HTTP {exc.code}）。", None
+    except Exception as exc:
+        return False, f"無法連線至更新伺服器：{exc}", None
+
+    if not isinstance(data, dict):
+        return False, "更新伺服器回傳格式異常。", None
+
+    tag = str(data.get("tag_name") or data.get("name") or "").strip()
+    ver = normalize_version_str(tag)
+    if not ver:
+        return False, "遠端版本資訊缺少版本號。", None
+
+    html_url = str(data.get("html_url") or f"https://github.com/{clean_repo}/releases/latest").strip()
+    if not is_safe_http_url(html_url):
+        html_url = f"https://github.com/{clean_repo}/releases"
+
+    assets = data.get("assets") if isinstance(data.get("assets"), list) else []
+    asset_name, asset_url, asset_size = _pick_best_windows_asset(assets)
+    rel = ReleaseInfo(
+        version=ver,
+        tag_name=tag,
+        title=str(data.get("name") or tag).strip(),
+        notes=str(data.get("body") or "").strip(),
+        html_url=html_url,
+        asset_name=asset_name,
+        asset_url=asset_url,
+        asset_size=asset_size,
+        published_at=str(data.get("published_at") or "").strip(),
+    )
+
+    if is_newer_version(ver, current_version):
+        return True, f"發現新版本 v{ver}（目前版本 v{normalize_version_str(current_version)}）", rel
+    return False, f"目前已是最新版本（v{normalize_version_str(current_version)}）。", rel
+
+
+def download_update_package(
+    release: ReleaseInfo,
+    dest_dir: Path,
+    progress_cb: Optional[Callable[[int, int, str], None]] = None,
+    is_cancelled: Optional[Callable[[], bool]] = None,
+    timeout: int = 120,
+) -> Path:
+    """Stream-download the release archive with progress reporting and cancellation support."""
+    if not release.asset_url or not is_safe_http_url(release.asset_url):
+        raise ValueError("此版本未提供有效的更新壓縮檔下載連結。")
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", release.asset_name or f"AIWORK_v{release.version}.zip")
+    out_path = dest_dir / safe_name
+
+    req = urllib.request.Request(
+        release.asset_url,
+        headers={
+            "Accept": "application/octet-stream",
+            "User-Agent": f"AIWORK-Updater/{APP_VERSION}",
+        },
+        method="GET",
+    )
+    total_expected = max(0, int(release.asset_size or 0))
+    downloaded = 0
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            cl = resp.headers.get("Content-Length")
+            if cl and cl.isdigit():
+                total_expected = int(cl)
+            with open(out_path, "wb") as fh:
+                while True:
+                    if is_cancelled and is_cancelled():
+                        raise RuntimeError("使用者已取消下載更新。")
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    downloaded += len(chunk)
+                    if downloaded > _MAX_UPDATE_PACKAGE_BYTES:
+                        raise ValueError("更新檔案超過安全大小上限（1 GB）。")
+                    fh.write(chunk)
+                    if progress_cb:
+                        if total_expected > 0:
+                            pct = min(100, int(downloaded * 100 / total_expected))
+                            progress_cb(
+                                pct,
+                                100,
+                                f"正在下載更新 v{release.version}（{downloaded / (1024*1024):.1f} / {total_expected / (1024*1024):.1f} MB）…",
+                            )
+                        else:
+                            progress_cb(0, 0, f"正在下載更新 v{release.version}（{downloaded / (1024*1024):.1f} MB）…")
+    except Exception:
+        out_path.unlink(missing_ok=True)
+        raise
+
+    if not out_path.exists() or out_path.stat().st_size == 0:
+        out_path.unlink(missing_ok=True)
+        raise RuntimeError("下載的更新檔案為空。")
+    return out_path
+
+
+def extract_update_zip_safe(zip_path: Path, extract_dir: Path) -> Path:
+    """Safely extract update zip (blocking Zip Slip) and return the payload root directory."""
+    extract_dir.mkdir(parents=True, exist_ok=True)
+    root_resolved = extract_dir.resolve()
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for member in zf.infolist():
+            member_path = (root_resolved / member.filename).resolve()
+            try:
+                member_path.relative_to(root_resolved)
+            except ValueError as exc:
+                raise ValueError(f"更新壓縮檔包含不安全路徑：{member.filename}") from exc
+        zf.extractall(root_resolved)
+
+    # Unwrap single top-level directory (e.g. AIWORK/AIWORK.exe inside zip)
+    entries = [p for p in root_resolved.iterdir() if p.name != "__MACOSX"]
+    if len(entries) == 1 and entries[0].is_dir():
+        return entries[0]
+    return root_resolved
+
+
+def build_windows_updater_script(
+    source_payload_dir: Path,
+    target_app_dir: Path,
+    staging_root_dir: Path,
+    exe_name: str = APP_EXECUTABLE_NAME,
+    current_pid: Optional[int] = None,
+) -> str:
+    """Generate a PowerShell script that waits for exit, preserves .env/data, swaps files, and relaunches."""
+    pid = int(current_pid if current_pid is not None else os.getpid())
+
+    def _ps_quote(p: Path | str) -> str:
+        return "'" + str(p).replace("'", "''") + "'"
+
+    return f"""$ErrorActionPreference = 'SilentlyContinue'
+$pidToWait = {pid}
+$src = {_ps_quote(source_payload_dir.resolve())}
+$dst = {_ps_quote(target_app_dir.resolve())}
+$stage = {_ps_quote(staging_root_dir.resolve())}
+$exeName = {_ps_quote(exe_name)}
+
+# 1. Wait up to 30s for the running desktop app to close cleanly
+for ($i = 0; $i -lt 60; $i++) {{
+    $proc = Get-Process -Id $pidToWait -ErrorAction SilentlyContinue
+    if (-not $proc) {{ break }}
+    Start-Sleep -Milliseconds 500
+}}
+Start-Sleep -Milliseconds 400
+
+# 2. Copy updated files into target app directory while preserving user .env and data/
+$skipNames = @('.env', 'data')
+if (Test-Path $src) {{
+    $items = Get-ChildItem -LiteralPath $src -Force
+    foreach ($item in $items) {{
+        if ($skipNames -contains $item.Name.ToLower()) {{ continue }}
+        $destPath = Join-Path $dst $item.Name
+        for ($try = 0; $try -lt 6; $try++) {{
+            try {{
+                if ($item.PSIsContainer) {{
+                    Copy-Item -LiteralPath $item.FullName -Destination $dst -Recurse -Force -ErrorAction Stop
+                }} else {{
+                    Copy-Item -LiteralPath $item.FullName -Destination $destPath -Force -ErrorAction Stop
+                }}
+                break
+            }} catch {{
+                Start-Sleep -Milliseconds 500
+            }}
+        }}
+    }}
+}}
+
+# 3. Relaunch updated GUI application (no console window)
+$exePath = Join-Path $dst $exeName
+if (Test-Path $exePath) {{
+    Start-Process -FilePath $exePath -WorkingDirectory $dst
+}}
+
+# 4. Clean up temporary staging folder
+Start-Sleep -Milliseconds 500
+if (Test-Path $stage) {{
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+}}
+"""
+
+
+def launch_hidden_windows_updater(
+    source_payload_dir: Path,
+    target_app_dir: Path,
+    staging_root_dir: Path,
+    exe_name: str = APP_EXECUTABLE_NAME,
+    current_pid: Optional[int] = None,
+) -> Path:
+    """Spawn the PowerShell updater completely invisibly (zero CMD/PowerShell window)."""
+    if sys.platform != "win32":
+        raise RuntimeError("自動覆寫更新僅支援 Windows 打包版本。")
+
+    script_text = build_windows_updater_script(
+        source_payload_dir=source_payload_dir,
+        target_app_dir=target_app_dir,
+        staging_root_dir=staging_root_dir,
+        exe_name=exe_name,
+        current_pid=current_pid,
+    )
+    script_path = Path(tempfile.gettempdir()) / f"aiwork_apply_update_{os.getpid()}.ps1"
+    script_path.write_text(script_text, encoding="utf-8-sig")
+
+    ps_exe = shutil.which("powershell.exe") or shutil.which("powershell") or "powershell.exe"
+    cmd = [
+        ps_exe,
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-WindowStyle",
+        "Hidden",
+        "-File",
+        str(script_path),
+    ]
+    subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        **hidden_subprocess_kwargs(),
+    )
+    return script_path

@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
+from core.paths import hidden_subprocess_kwargs
+
 
 SUPPORTED_DOC_EXTENSIONS = {".txt", ".md", ".csv", ".doc", ".docx", ".xlsx", ".pdf"}
 SUPPORTED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}
@@ -59,6 +61,7 @@ def _parse_legacy_doc(p: Path) -> ParsedDocument:
                     capture_output=True,
                     timeout=30,
                     check=True,
+                    **hidden_subprocess_kwargs(),
                 )
                 converted = Path(td) / f"{p.stem}.docx"
                 if converted.exists():

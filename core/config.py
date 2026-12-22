@@ -10,6 +10,7 @@ from typing import Any, Dict
 from dotenv import dotenv_values, load_dotenv
 
 from core.paths import get_env_file_path
+from core.version import DEFAULT_UPDATE_REPO
 
 
 @dataclass
@@ -36,6 +37,8 @@ class AppConfig:
     default_tax_rate: float = 0.05
     enable_web_search: bool = True
     quote_template_path: str = ""
+    update_repo: str = DEFAULT_UPDATE_REPO
+    auto_check_updates: bool = True
     extra: Dict[str, str] = field(default_factory=dict)
 
     @property
@@ -144,6 +147,8 @@ class AppConfig:
             default_tax_rate=get_float("DEFAULT_TAX_RATE", 0.05),
             enable_web_search=get("ENABLE_WEB_SEARCH", "true").strip().lower() not in ("0", "false", "no", "off"),
             quote_template_path=get("QUOTE_TEMPLATE_PATH", ""),
+            update_repo=get("UPDATE_REPO", DEFAULT_UPDATE_REPO),
+            auto_check_updates=get("AUTO_CHECK_UPDATES", "true").strip().lower() not in ("0", "false", "no", "off"),
         )
 
     def save_to_env(self, env_path: Path | None = None) -> Path:
@@ -179,6 +184,8 @@ class AppConfig:
             "DEFAULT_TAX_RATE": str(self.default_tax_rate),
             "ENABLE_WEB_SEARCH": "true" if self.enable_web_search else "false",
             "QUOTE_TEMPLATE_PATH": str(self.quote_template_path or "").replace("\r", "").replace("\n", "").strip(),
+            "UPDATE_REPO": str(self.update_repo or DEFAULT_UPDATE_REPO).replace("\r", "").replace("\n", "").strip(),
+            "AUTO_CHECK_UPDATES": "true" if self.auto_check_updates else "false",
         }
         lines = ["# 本機環境設定檔（由桌面工作台自動儲存）"]
         for k, v in env_updates.items():

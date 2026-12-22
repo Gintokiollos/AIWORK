@@ -46,13 +46,27 @@ python run_app.py
 python scripts/run_self_test.py
 ```
 
-## 打包成 Windows 單機版（PyInstaller）
+## 打包成 Windows 單機版（無黑框 CMD）
 
-所有執行期資料與設定皆透過 `core/paths.py` 解析，支援直接打包給無 Python 環境的電腦使用：
+所有執行期資料與設定皆透過 `core/paths.py` 解析，且所有背景指令皆已隱藏主控台視窗（`CREATE_NO_WINDOW`），打包後可直接在無 Python 環境的 Windows 電腦執行：
 
 ```powershell
 pip install pyinstaller
-pyinstaller --noconfirm --windowed --name "AIWORK" run_app.py
+python scripts/build_windows.py
 ```
 
-打包完成後，將 `dist/AIWORK/` 整個資料夾（連同 `.env`）壓縮發佈即可直接執行。
+打包完成後會產出：
+- `dist/AIWORK/AIWORK.exe`（GUI 無黑框主程式，並自動封裝本機 `ffmpeg`／`ffprobe` 至 `bin/`）
+- `dist/AIWORK-Windows-v1.0.0.zip`（可直接分發給同仁解壓使用）
+
+## 遠端自動更新與發佈新版本
+
+本工具內建 GitHub Releases 遠端更新檢查（預設倉庫 `Gintokiollos/AIWORK`，可於 `.env` 以 `UPDATE_REPO` 調整）：
+1. 修改 `core/version.py` 中的 `APP_VERSION`（例如改為 `"1.0.1"`）並提交至 `main`。
+2. 推送版本標籤觸發 GitHub Actions 自動打包與發佈：
+   ```powershell
+   git tag v1.0.1
+   git push origin main --tags
+   ```
+3. GitHub Actions（`.github/workflows/release.yml`）會自動建置 `AIWORK-Windows-v1.0.1.zip` 並發佈至 GitHub Releases。
+4. 同仁開啟舊版程式時，右上角會自動出現 **「發現新版本 v1.0.1（更新）」** 按鈕；點擊即可背景下載、自動保留 `.env` 與 `data/` 資料、無黑框覆蓋更新並重新啟動。

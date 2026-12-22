@@ -223,6 +223,19 @@ def make_icon(name: str, color: str = "#334155", size: int = 20) -> QIcon:
         p.drawEllipse(QRectF(4, 14.5, 5, 5))
         p.drawLine(QPointF(8.5, 8.2), QPointF(20, 17.5))
         p.drawLine(QPointF(8.5, 15.8), QPointF(20, 6.5))
+    elif name == "download":
+        p.drawLine(QPointF(12, 4), QPointF(12, 15))
+        path = QPainterPath()
+        path.moveTo(7.5, 10.8)
+        path.lineTo(12, 15.5)
+        path.lineTo(16.5, 10.8)
+        p.drawPath(path)
+        tray = QPainterPath()
+        tray.moveTo(4.5, 16.5)
+        tray.lineTo(4.5, 19.5)
+        tray.lineTo(19.5, 19.5)
+        tray.lineTo(19.5, 16.5)
+        p.drawPath(tray)
     else:
         p.drawRoundedRect(QRectF(5, 5, 14, 14), 3, 3)
 
