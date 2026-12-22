@@ -253,7 +253,7 @@ def download_update_package(
             with open(out_path, "wb") as fh:
                 while True:
                     if is_cancelled and is_cancelled():
-                        raise RuntimeError("使用者已取消下載更新。")
+                        raise InterruptedError("使用者已取消下載更新。")
                     chunk = resp.read(65536)
                     if not chunk:
                         break

@@ -295,3 +295,63 @@ def test_private_repo_token_and_cross_host_redirect_strips_auth(tmp_path: Path) 
         cdn_srv.shutdown()
         cdn_srv.server_close()
 
+
+def test_main_window_in_app_update_worker_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from ui.main_window import MainWindow
+
+    zip_src = tmp_path / "e2e_pkg.zip"
+    with zipfile.ZipFile(zip_src, "w") as zf:
+        zf.writestr("AIWORK/AIWORK.exe", b"NEW_V104_EXE")
+    zip_bytes = zip_src.read_bytes()
+
+    class _ZipHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):  # noqa: A002
+            return
+
+        def do_GET(self):  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Length", str(len(zip_bytes)))
+            self.end_headers()
+            self.wfile.write(zip_bytes)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _ZipHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    app = QApplication.instance() or QApplication([])
+    cfg = AppConfig(ai_mode="mock", auto_check_updates=False)
+    win = MainWindow(config=cfg, db_path=tmp_path / "ui_e2e_upd.db")
+    ready_payload: list[tuple[Path, Path]] = []
+    errors: list[str] = []
+    monkeypatch.setattr(win, "_on_update_package_ready", lambda p: ready_payload.append(p))
+    monkeypatch.setattr(win, "_on_update_download_failed", lambda e: errors.append(e))
+    try:
+        rel = ReleaseInfo(
+            version="1.0.4",
+            tag_name="v1.0.4",
+            title="AIWORK v1.0.4",
+            notes="E2E test",
+            html_url="https://github.com/Gintokiollos/AIWORK/releases/tag/v1.0.4",
+            asset_name="AIWORK-Windows-v1.0.4.zip",
+            asset_url=f"http://127.0.0.1:{srv.server_address[1]}/AIWORK-Windows-v1.0.4.zip",
+            asset_size=len(zip_bytes),
+        )
+        win._available_release = rel
+        win._start_in_app_update(rel)
+        assert win._update_download_worker is not None
+        assert win._update_download_worker.wait(10000)
+        app.processEvents()
+        assert errors == []
+        assert len(ready_payload) == 1
+        _staging, payload_dir = ready_payload[0]
+        assert (payload_dir / "AIWORK.exe").read_bytes() == b"NEW_V104_EXE"
+    finally:
+        win.close()
+        app.processEvents()
+        srv.shutdown()
+        srv.server_close()
+
+

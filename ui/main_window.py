@@ -753,13 +753,13 @@ class MainWindow(QMainWindow):
         self.btn_tb_update.setText(f"正在下載 v{release.version}…")
         self._set_task_status(f"正在下載更新 v{release.version}…")
 
-        def _job(progress_cb=None, is_cancelled=None) -> tuple[Path, Path]:
+        def _job(progress_cb=None, cancel_check=None) -> tuple[Path, Path]:
             staging_root = Path(tempfile.mkdtemp(prefix=f"aiwork_update_{release.version}_"))
             zip_path = download_update_package(
                 release,
                 staging_root,
                 progress_cb=progress_cb,
-                is_cancelled=is_cancelled,
+                is_cancelled=cancel_check,
                 token=self.config.update_github_token,
             )
             if progress_cb:
