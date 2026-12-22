@@ -180,6 +180,17 @@ class SettingsDialog(QDialog):
         extra_form.addRow("影片生成模型：", self.video_model_combo)
         it_lay.addWidget(extra_group)
 
+        upd_group = QGroupBox("遠端更新設定（GitHub Releases）")
+        upd_form = QFormLayout(upd_group)
+        self.update_repo_edit = QLineEdit(config.update_repo)
+        self.update_repo_edit.setPlaceholderText("例如：Gintokiollos/AIWORK")
+        self.update_token_edit = QLineEdit(config.update_github_token)
+        self.update_token_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.update_token_edit.setPlaceholderText("公開倉庫留空即可；私有倉庫請填唯讀 Token（Contents: Read-only）")
+        upd_form.addRow("更新來源倉庫：", self.update_repo_edit)
+        upd_form.addRow("私有倉庫權杖：", self.update_token_edit)
+        it_lay.addWidget(upd_group)
+
         # Populate initial categorized presets so dropdowns are immediately usable before clicking fetch
         self._populate_model_dropdowns(PRESET_MODEL_CATALOG, preserve_current=True)
 
@@ -303,6 +314,8 @@ class SettingsDialog(QDialog):
         cfg.default_currency = str(self.currency_combo.currentData() or "HKD")
         cfg.default_tax_rate = round(float(self.tax_spin.value()) / 100.0, 4)
         cfg.enable_web_search = self.web_search_check.isChecked()
+        cfg.update_repo = self.update_repo_edit.text().strip() or cfg.update_repo
+        cfg.update_github_token = self.update_token_edit.text().strip()
 
     def _fetch_models_worker_fn(self, probe: AppConfig) -> tuple[bool, str, dict[str, list[str]]]:
         adapter = LLMAdapter(probe)

@@ -572,6 +572,8 @@ class MainWindow(QMainWindow):
         self.current_view().open_output_folder(get_exports_dir())
 
     def open_settings_dialog(self) -> None:
+        prev_repo = self.config.update_repo
+        prev_token = self.config.update_github_token
         dlg = SettingsDialog(self.config, self)
         if dlg.exec():
             self.llm._client = None
@@ -581,6 +583,11 @@ class MainWindow(QMainWindow):
                 view.on_config_changed()
             self._refresh_mode_status()
             self._set_task_status("已儲存模型與系統設定。")
+            if (
+                (self.config.update_repo != prev_repo or self.config.update_github_token != prev_token)
+                and os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen"
+            ):
+                QTimer.singleShot(300, self._check_updates_silently)
 
     def _run_quick_self_check(self) -> None:
         if self._self_check_worker and self._self_check_worker.isRunning():
@@ -654,6 +661,7 @@ class MainWindow(QMainWindow):
             check_for_update,
             self.config.update_repo,
             APP_VERSION,
+            token=self.config.update_github_token,
             pass_callbacks=False,
         )
         self._update_check_worker = worker
@@ -752,6 +760,7 @@ class MainWindow(QMainWindow):
                 staging_root,
                 progress_cb=progress_cb,
                 is_cancelled=is_cancelled,
+                token=self.config.update_github_token,
             )
             if progress_cb:
                 progress_cb(95, 100, "下載完成，正在驗證並解壓縮更新檔案…")

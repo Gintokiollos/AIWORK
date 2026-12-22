@@ -201,3 +201,97 @@ def test_main_window_shows_update_button_only_when_release_available(tmp_path: P
     finally:
         win.close()
         app.processEvents()
+
+
+def test_private_repo_token_and_cross_host_redirect_strips_auth(tmp_path: Path) -> None:
+    zip_src = tmp_path / "priv_pkg.zip"
+    with zipfile.ZipFile(zip_src, "w") as zf:
+        zf.writestr("AIWORK/AIWORK.exe", b"PRIVATE_EXE_BYTES")
+    zip_bytes = zip_src.read_bytes()
+
+    cdn_received_auth: list[str] = []
+
+    class _CdnHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):  # noqa: A002
+            return
+
+        def do_GET(self):  # noqa: N802
+            cdn_received_auth.append(self.headers.get("Authorization", ""))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(zip_bytes)))
+            self.end_headers()
+            self.wfile.write(zip_bytes)
+
+    cdn_srv = ThreadingHTTPServer(("127.0.0.1", 0), _CdnHandler)
+    cdn_port = cdn_srv.server_address[1]
+    threading.Thread(target=cdn_srv.serve_forever, daemon=True).start()
+
+    class _PrivateGhHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):  # noqa: A002
+            return
+
+        def do_GET(self):  # noqa: N802
+            if self.headers.get("Authorization") != "Bearer github_pat_readonly_123":
+                self.send_response(404)
+                self.end_headers()
+                return
+            if self.path == "/repos/Gintokiollos/AIWORK/releases/latest":
+                api_base = f"http://127.0.0.1:{self.server.server_port}"
+                payload = {
+                    "tag_name": "v1.2.0",
+                    "name": "AIWORK v1.2.0",
+                    "body": "Private release",
+                    "html_url": "https://github.com/Gintokiollos/AIWORK/releases/tag/v1.2.0",
+                    "assets": [
+                        {
+                            "name": "AIWORK-Windows-v1.2.0.zip",
+                            "url": f"{api_base}/repos/Gintokiollos/AIWORK/releases/assets/999",
+                            "browser_download_url": "https://github.com/Gintokiollos/AIWORK/releases/download/v1.2.0/AIWORK-Windows-v1.2.0.zip",
+                            "size": len(zip_bytes),
+                        }
+                    ],
+                }
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path == "/repos/Gintokiollos/AIWORK/releases/assets/999":
+                assert self.headers.get("Accept") == "application/octet-stream"
+                # Redirect to separate CDN origin (different port => different netloc)
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{cdn_port}/signed-blob.zip?sig=abc")
+                self.end_headers()
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+    gh_srv = ThreadingHTTPServer(("127.0.0.1", 0), _PrivateGhHandler)
+    gh_port = gh_srv.server_address[1]
+    threading.Thread(target=gh_srv.serve_forever, daemon=True).start()
+    try:
+        api_base = f"http://127.0.0.1:{gh_port}"
+        # Without token -> 404 with private-repo hint
+        has_no_tok, msg_no_tok, _ = check_for_update("Gintokiollos/AIWORK", "1.0.0", api_base=api_base, token="")
+        assert has_no_tok is False
+        assert "私有倉庫" in msg_no_tok
+
+        # With token -> finds private release & downloads via API asset endpoint -> CDN redirect with Authorization stripped!
+        has_ok, _, rel = check_for_update(
+            "Gintokiollos/AIWORK", "1.0.0", api_base=api_base, token="github_pat_readonly_123"
+        )
+        assert has_ok is True
+        assert rel is not None
+        assert rel.asset_api_url.endswith("/releases/assets/999")
+
+        dl_path = download_update_package(rel, tmp_path / "dl", token="github_pat_readonly_123")
+        assert dl_path.read_bytes() == zip_bytes
+        assert cdn_received_auth == [""]  # Authorization stripped across host/port redirect!
+    finally:
+        gh_srv.shutdown()
+        gh_srv.server_close()
+        cdn_srv.shutdown()
+        cdn_srv.server_close()
+

@@ -34,12 +34,13 @@ class ReleaseInfo:
     html_url: str
     asset_name: str = ""
     asset_url: str = ""
+    asset_api_url: str = ""
     asset_size: int = 0
     published_at: str = ""
 
     @property
     def has_zip_package(self) -> bool:
-        return bool(self.asset_url and self.asset_name.lower().endswith(".zip"))
+        return bool((self.asset_url or self.asset_api_url) and self.asset_name.lower().endswith(".zip"))
 
     @property
     def size_mb_label(self) -> str:
@@ -81,18 +82,39 @@ def is_newer_version(latest: str, current: str = APP_VERSION) -> bool:
     return (not lat_pre) and cur_pre
 
 
-def _pick_best_windows_asset(assets: list[dict[str, Any]]) -> tuple[str, str, int]:
+class _StripAuthOnCrossHostRedirect(urllib.request.HTTPRedirectHandler):
+    """Drop Authorization header when GitHub redirects asset downloads to S3/Azure CDN hosts."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        from urllib.parse import urlparse
+
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is None:
+            return None
+        old_origin = urlparse(req.full_url).netloc.lower()
+        new_origin = urlparse(newurl).netloc.lower()
+        if old_origin != new_origin:
+            for h in ("Authorization", "authorization"):
+                new_req.headers.pop(h, None)
+                new_req.unredirected_hdrs.pop(h, None)
+        return new_req
+
+
+def _pick_best_windows_asset(assets: list[dict[str, Any]]) -> tuple[str, str, str, int]:
     """Choose the best Windows zip package (preferred) or exe asset from a GitHub Release."""
-    zips: list[tuple[int, str, str, int]] = []
-    exes: list[tuple[str, str, int]] = []
+    zips: list[tuple[int, str, str, str, int]] = []
+    exes: list[tuple[str, str, str, int]] = []
     for a in assets:
         if not isinstance(a, dict):
             continue
         name = str(a.get("name") or "").strip()
         url = str(a.get("browser_download_url") or "").strip()
+        api_url = str(a.get("url") or "").strip()
         size = int(a.get("size") or 0)
-        if not name or not is_safe_http_url(url):
+        if not name or not (is_safe_http_url(url) or is_safe_http_url(api_url)):
             continue
+        if api_url and not is_safe_http_url(api_url):
+            api_url = ""
         low = name.lower()
         if low.endswith(".zip"):
             score = 0
@@ -100,16 +122,16 @@ def _pick_best_windows_asset(assets: list[dict[str, Any]]) -> tuple[str, str, in
                 score += 20
             if "aiwork" in low:
                 score += 10
-            zips.append((score, name, url, size))
+            zips.append((score, name, url, api_url, size))
         elif low.endswith(".exe"):
-            exes.append((name, url, size))
+            exes.append((name, url, api_url, size))
     if zips:
         zips.sort(key=lambda x: x[0], reverse=True)
-        _, name, url, size = zips[0]
-        return name, url, size
+        _, name, url, api_url, size = zips[0]
+        return name, url, api_url, size
     if exes:
         return exes[0]
-    return "", "", 0
+    return "", "", "", 0
 
 
 def check_for_update(
@@ -117,8 +139,9 @@ def check_for_update(
     current_version: str = APP_VERSION,
     api_base: str = "https://api.github.com",
     timeout: int = 10,
+    token: str = "",
 ) -> tuple[bool, str, Optional[ReleaseInfo]]:
-    """Query GitHub Releases API for the latest release and compare against `current_version`."""
+    """Query GitHub Releases API (supports both public and private repos via optional Bearer token)."""
     clean_repo = (repo or DEFAULT_UPDATE_REPO).strip().strip("/")
     if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", clean_repo):
         return False, "遠端更新倉庫設定格式無效（應為 owner/repo）。", None
@@ -127,20 +150,34 @@ def check_for_update(
     if not is_safe_http_url(endpoint):
         return False, "遠端更新網址協定無效。", None
 
-    req = urllib.request.Request(
-        endpoint,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": f"AIWORK-Updater/{normalize_version_str(current_version)}",
-        },
-        method="GET",
-    )
+    clean_token = (token or "").strip()
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": f"AIWORK-Updater/{normalize_version_str(current_version)}",
+    }
+    if clean_token:
+        headers["Authorization"] = f"Bearer {clean_token}"
+
+    req = urllib.request.Request(endpoint, headers=headers, method="GET")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read(2 * 1024 * 1024).decode("utf-8", errors="replace")
         data = json.loads(raw) if raw.strip() else {}
     except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            return (
+                False,
+                f"GitHub 更新權杖驗證失敗（HTTP {exc.code}），請確認 Token 有效且具備該倉庫 Contents: Read-only 權限。",
+                None,
+            )
         if exc.code == 404:
+            if not clean_token:
+                return (
+                    False,
+                    f"目前已是最新版本（v{normalize_version_str(current_version)}），遠端尚未發佈公開版本；"
+                    "若為私有倉庫，請於「系統設定 → 進階連線設定」填入 GitHub 唯讀更新權杖。",
+                    None,
+                )
             return False, f"目前已是最新版本（v{normalize_version_str(current_version)}），遠端尚未發佈新版本。", None
         return False, f"檢查更新失敗（HTTP {exc.code}）。", None
     except Exception as exc:
@@ -159,7 +196,7 @@ def check_for_update(
         html_url = f"https://github.com/{clean_repo}/releases"
 
     assets = data.get("assets") if isinstance(data.get("assets"), list) else []
-    asset_name, asset_url, asset_size = _pick_best_windows_asset(assets)
+    asset_name, asset_url, asset_api_url, asset_size = _pick_best_windows_asset(assets)
     rel = ReleaseInfo(
         version=ver,
         tag_name=tag,
@@ -168,6 +205,7 @@ def check_for_update(
         html_url=html_url,
         asset_name=asset_name,
         asset_url=asset_url,
+        asset_api_url=asset_api_url,
         asset_size=asset_size,
         published_at=str(data.get("published_at") or "").strip(),
     )
@@ -183,27 +221,32 @@ def download_update_package(
     progress_cb: Optional[Callable[[int, int, str], None]] = None,
     is_cancelled: Optional[Callable[[], bool]] = None,
     timeout: int = 120,
+    token: str = "",
 ) -> Path:
-    """Stream-download the release archive with progress reporting and cancellation support."""
-    if not release.asset_url or not is_safe_http_url(release.asset_url):
+    """Stream-download the release archive (supports private GitHub Releases via API asset endpoint)."""
+    clean_token = (token or "").strip()
+    # For private GitHub repos, browser_download_url returns 404; must use API asset URL + octet-stream
+    target_url = (release.asset_api_url if (clean_token and release.asset_api_url) else release.asset_url).strip()
+    if not target_url or not is_safe_http_url(target_url):
         raise ValueError("此版本未提供有效的更新壓縮檔下載連結。")
 
     dest_dir.mkdir(parents=True, exist_ok=True)
     safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", release.asset_name or f"AIWORK_v{release.version}.zip")
     out_path = dest_dir / safe_name
 
-    req = urllib.request.Request(
-        release.asset_url,
-        headers={
-            "Accept": "application/octet-stream",
-            "User-Agent": f"AIWORK-Updater/{APP_VERSION}",
-        },
-        method="GET",
-    )
+    headers = {
+        "Accept": "application/octet-stream",
+        "User-Agent": f"AIWORK-Updater/{APP_VERSION}",
+    }
+    if clean_token:
+        headers["Authorization"] = f"Bearer {clean_token}"
+
+    req = urllib.request.Request(target_url, headers=headers, method="GET")
+    opener = urllib.request.build_opener(_StripAuthOnCrossHostRedirect())
     total_expected = max(0, int(release.asset_size or 0))
     downloaded = 0
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             cl = resp.headers.get("Content-Length")
             if cl and cl.isdigit():
                 total_expected = int(cl)
