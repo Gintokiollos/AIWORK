@@ -124,3 +124,67 @@ def test_kb_folder_recursive_auto_import_and_no_demo_ui(tmp_path: Path) -> None:
         view.stop_active_worker(2000)
         view.close()
         app.processEvents()
+
+
+def test_kb_export_and_import_portable_zip_package(tmp_path: Path) -> None:
+    import zipfile
+
+    cfg = AppConfig(ai_mode="mock")
+    src_db = WorkbenchDB(db_path=tmp_path / "src.db")
+    src_svc = KnowledgeBaseService(db=src_db, llm=LLMAdapter(cfg))
+
+    f1 = tmp_path / "onboarding_guide.txt"
+    f1.write_text("新人入職指南：報到第一週需完成資訊安全課程與打卡設定。", encoding="utf-8")
+    f2 = tmp_path / "product_warranty.md"
+    f2.write_text("# 售後保固\n所有控制器享兩年免費到府保固。", encoding="utf-8")
+    src_svc.index_files([(f1, "public"), (f2, "public")])
+
+    # 1. Export portable .zip package (manifest + originals)
+    pkg_zip = tmp_path / "exports" / "company_kb_share.zip"
+    exp = src_svc.export_kb_package(pkg_zip)
+    assert Path(exp["zip_path"]).exists()
+    assert exp["doc_count"] == 2
+    assert exp["originals_added"] == 2
+    with zipfile.ZipFile(pkg_zip, "r") as zf:
+        names = zf.namelist()
+        assert "kb_manifest.json" in names
+        assert any(n.startswith("originals/") for n in names)
+
+    # 2. Import into a brand-new colleague's empty KB (even after deleting original files!)
+    f1.unlink()
+    f2.unlink()
+    dst_db = WorkbenchDB(db_path=tmp_path / "new_hire.db")
+    dst_svc = KnowledgeBaseService(db=dst_db, llm=LLMAdapter(cfg))
+    imp = dst_svc.import_kb_package(pkg_zip, replace_existing=False)
+    assert imp["indexed_docs"] == 2
+    assert imp["mode"] == "manifest"
+
+    ans = dst_svc.ask("新人報到第一週要完成什麼？", user_role="admin")
+    assert ans.has_sufficient_evidence is True
+    assert any(c.filename == "onboarding_guide.txt" for c in ans.citations)
+
+    # 3. Replace mode clears old docs cleanly
+    extra = tmp_path / "old_local.txt"
+    extra.write_text("舊資料內容", encoding="utf-8")
+    dst_svc.index_files([(extra, "public")])
+    assert len(dst_db.list_kb_documents()) == 3
+    dst_svc.import_kb_package(pkg_zip, replace_existing=True)
+    assert sorted(d["filename"] for d in dst_db.list_kb_documents()) == ["onboarding_guide.txt", "product_warranty.md"]
+
+    # 4. Raw .zip of documents (without kb_manifest.json) also imports cleanly
+    raw_zip = tmp_path / "raw_docs.zip"
+    with zipfile.ZipFile(raw_zip, "w") as zf:
+        zf.writestr("sop/refund.txt", "退貨規範：商品收到七日內可申請全額退款。")
+    raw_db = WorkbenchDB(db_path=tmp_path / "raw.db")
+    raw_svc = KnowledgeBaseService(db=raw_db, llm=LLMAdapter(cfg))
+    raw_imp = raw_svc.import_kb_package(raw_zip)
+    assert raw_imp["indexed_docs"] == 1
+    assert raw_imp["mode"] == "raw_zip"
+
+    # 5. Zip Slip defense
+    evil_zip = tmp_path / "evil_kb.zip"
+    with zipfile.ZipFile(evil_zip, "w") as zf:
+        zf.writestr("../../pwned.txt", "bad")
+    with pytest.raises(ValueError, match="不安全路徑"):
+        raw_svc.import_kb_package(evil_zip)
+

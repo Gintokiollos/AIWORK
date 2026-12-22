@@ -322,6 +322,14 @@ class WorkbenchDB:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    def get_kb_chunks_for_doc(self, doc_id: int) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM kb_chunks WHERE doc_id = ? ORDER BY chunk_index ASC, chunk_id ASC",
+                (int(doc_id),),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     def get_kb_chunks_by_roles(self, allowed_roles: List[str]) -> List[Dict[str, Any]]:
         if not allowed_roles:
             return []

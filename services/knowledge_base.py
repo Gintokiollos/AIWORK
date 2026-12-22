@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
+import zipfile
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -12,6 +15,7 @@ from core.db import WorkbenchDB
 from core.embedding_adapter import EmbeddingAdapter, cosine_similarity
 from core.file_parsers import SUPPORTED_DOC_EXTENSIONS, parse_document
 from core.llm_adapter import LLMAdapter
+from core.sanitize import sanitize_filename_with_ext
 
 
 ROLE_PERMISSIONS: Dict[str, List[str]] = {
@@ -203,6 +207,202 @@ class KnowledgeBaseService:
         summary["scanned_files"] = len(supported)
         summary["skipped_files"] = skipped
         return summary
+
+    def export_kb_package(
+        self,
+        output_zip_path: Path | str,
+        include_originals: bool = True,
+        progress_cb: Optional[Callable[[int, int, str], None]] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
+    ) -> Dict[str, Any]:
+        """Export the entire local knowledge base (index + chunks + original files) to a portable .zip."""
+        docs = self.db.list_kb_documents()
+        if not docs:
+            raise ValueError("目前知識庫沒有任何已讀入的文件，無法匯出知識庫包。")
+
+        out_zip = Path(output_zip_path)
+        if out_zip.suffix.lower() != ".zip":
+            out_zip = out_zip.with_suffix(".zip")
+        out_zip.parent.mkdir(parents=True, exist_ok=True)
+
+        manifest_docs: List[Dict[str, Any]] = []
+        total_chunks = 0
+        originals_added = 0
+        max_orig_bytes = 50 * 1024 * 1024  # 50 MB per original attachment safety cap
+
+        with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            total = len(docs)
+            for idx, d in enumerate(docs, start=1):
+                if cancel_check and cancel_check():
+                    raise InterruptedError("使用者已取消匯出知識庫包")
+                doc_id = int(d["doc_id"])
+                fname = str(d["filename"])
+                if progress_cb:
+                    progress_cb(idx, total, f"正在打包知識庫 ({idx}/{total})：{fname}")
+                raw_chunks = self.db.get_kb_chunks_for_doc(doc_id)
+                chunk_entries: List[Dict[str, Any]] = []
+                for ch in raw_chunks:
+                    emb_val: Any = None
+                    emb_raw = str(ch.get("embedding_json") or "").strip()
+                    if emb_raw:
+                        try:
+                            emb_val = json.loads(emb_raw)
+                        except Exception:
+                            emb_val = None
+                    entry: Dict[str, Any] = {
+                        "page_or_section": str(ch.get("page_or_section") or ""),
+                        "content": str(ch.get("content") or ""),
+                    }
+                    if emb_val:
+                        entry["embedding"] = emb_val
+                    chunk_entries.append(entry)
+                total_chunks += len(chunk_entries)
+
+                bundled_orig = ""
+                if include_originals:
+                    src_p = Path(str(d.get("source_path") or ""))
+                    if src_p.is_file():
+                        try:
+                            if src_p.stat().st_size <= max_orig_bytes:
+                                safe_name = sanitize_filename_with_ext(
+                                    src_p.name, f"doc_{doc_id}", src_p.suffix or ".bin"
+                                )
+                                arc_name = f"originals/{doc_id}_{safe_name}"
+                                zf.write(src_p, arcname=arc_name)
+                                bundled_orig = arc_name
+                                originals_added += 1
+                        except Exception:
+                            pass
+
+                manifest_docs.append(
+                    {
+                        "filename": fname,
+                        "access_role": str(d.get("access_role") or "public"),
+                        "indexed_at": str(d.get("indexed_at") or ""),
+                        "original_archive_path": bundled_orig,
+                        "chunks": chunk_entries,
+                    }
+                )
+
+            manifest = {
+                "format_version": 1,
+                "app": "AIWORK",
+                "exported_at": datetime.now().isoformat(timespec="seconds"),
+                "doc_count": len(manifest_docs),
+                "chunk_count": total_chunks,
+                "documents": manifest_docs,
+            }
+            zf.writestr("kb_manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+
+        self.db.log_task(
+            module="企業知識庫",
+            title=f"匯出知識庫包：{out_zip.name}",
+            status="完成",
+            summary=f"打包 {len(manifest_docs)} 份文件、{total_chunks} 個片段（附帶原檔 {originals_added} 份）",
+            output_path=str(out_zip.resolve()),
+        )
+        return {
+            "zip_path": str(out_zip.resolve()),
+            "doc_count": len(manifest_docs),
+            "chunk_count": total_chunks,
+            "originals_added": originals_added,
+        }
+
+    def import_kb_package(
+        self,
+        zip_path: Path | str,
+        replace_existing: bool = False,
+        progress_cb: Optional[Callable[[int, int, str], None]] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
+    ) -> Dict[str, Any]:
+        """Import a portable AIWORK KB .zip package (or a plain .zip of raw documents) into the local KB."""
+        zp = Path(zip_path)
+        if not zp.exists() or not zp.is_file():
+            raise FileNotFoundError(f"找不到知識庫壓縮檔：{zp}")
+
+        with zipfile.ZipFile(zp, "r") as zf:
+            names = zf.namelist()
+            # Guard against Zip Slip in all entries
+            for name in names:
+                norm = name.replace("\\", "/")
+                if norm.startswith("/") or ".." in norm.split("/"):
+                    raise ValueError(f"壓縮檔包含不安全路徑：{name}")
+
+            if "kb_manifest.json" in names:
+                raw_manifest = zf.read("kb_manifest.json").decode("utf-8", errors="replace")
+                manifest = json.loads(raw_manifest)
+                docs = manifest.get("documents")
+                if not isinstance(docs, list):
+                    raise ValueError("知識庫壓縮檔格式無效（缺少 documents 列表）。")
+                if replace_existing:
+                    self.db.clear_kb()
+
+                imported_docs = 0
+                total_chunks = 0
+                total = len(docs)
+                for idx, d in enumerate(docs, start=1):
+                    if cancel_check and cancel_check():
+                        raise InterruptedError("使用者已取消匯入知識庫包")
+                    if not isinstance(d, dict):
+                        continue
+                    fname = str(d.get("filename") or "").strip()
+                    chunks = d.get("chunks")
+                    if not fname or not isinstance(chunks, list) or not chunks:
+                        continue
+                    if progress_cb:
+                        progress_cb(idx, total, f"正在匯入知識庫 ({idx}/{total})：{fname}")
+                    valid_chunks = [
+                        {
+                            "page_or_section": str(ch.get("page_or_section") or f"段落 {i}"),
+                            "content": str(ch.get("content") or ""),
+                            **({"embedding": ch["embedding"]} if ch.get("embedding") else {}),
+                        }
+                        for i, ch in enumerate(chunks, start=1)
+                        if isinstance(ch, dict) and str(ch.get("content") or "").strip()
+                    ]
+                    if not valid_chunks:
+                        continue
+                    self.db.add_kb_document(
+                        filename=fname,
+                        source_path=f"{zp.resolve()}#{fname}",
+                        access_role="public",
+                        chunks=valid_chunks,
+                        is_demo=False,
+                    )
+                    imported_docs += 1
+                    total_chunks += len(valid_chunks)
+
+                self.db.log_task(
+                    module="企業知識庫",
+                    title=f"匯入知識庫包：{zp.name}",
+                    status="完成",
+                    summary=f"匯入 {imported_docs} 份文件、{total_chunks} 個片段（{'覆蓋模式' if replace_existing else '合併模式'}）",
+                    output_path=str(zp.resolve()),
+                )
+                return {
+                    "indexed_docs": imported_docs,
+                    "total_chunks": total_chunks,
+                    "mode": "manifest",
+                    "warnings": [],
+                }
+
+            # Fallback: plain .zip of raw documents -> safely extract to temp dir and index_folder()
+            if replace_existing:
+                self.db.clear_kb()
+            with tempfile.TemporaryDirectory(prefix="aiwork_kb_zip_") as td:
+                td_path = Path(td).resolve()
+                for info in zf.infolist():
+                    dest = (td_path / info.filename).resolve()
+                    dest.relative_to(td_path)
+                zf.extractall(td_path)
+                summary = self.index_folder(
+                    td_path,
+                    access_role="public",
+                    progress_cb=progress_cb,
+                    cancel_check=cancel_check,
+                )
+                summary["mode"] = "raw_zip"
+                return summary
 
     def index_files(
         self,

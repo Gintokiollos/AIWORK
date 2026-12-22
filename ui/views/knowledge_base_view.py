@@ -1,14 +1,13 @@
-"""Module 2 View: Company Knowledge Base (RBAC role selector, indexed docs, grounded Q&A with citations)."""
+"""Module 2 View: Single-User Company Knowledge Base (folder auto-import, .zip share pack, grounded Q&A)."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
-from typing import List
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
-    QComboBox,
     QFileDialog,
     QGroupBox,
     QHBoxLayout,
@@ -27,179 +26,180 @@ from PySide6.QtWidgets import (
 )
 
 from core.file_parsers import SUPPORTED_DOC_EXTENSIONS
+from core.paths import get_exports_dir
 from services.knowledge_base import KnowledgeAnswer, KnowledgeBaseService
 from ui.views.base_view import BaseModuleView
 from ui.widgets.common import (
     DropFileListWidget,
-    FlowLayout,
     configure_accessible_table,
     create_step_guide,
+    show_export_success_dialog,
     show_friendly_error,
 )
 
-ROLE_ITEMS = [
-    ("全公司公開", "public"),
-    ("業務部", "sales"),
-    ("人資部", "hr"),
-    ("財務部", "finance"),
-    ("系統管理員", "admin"),
-]
-ROLE_LABEL_MAP = {code: label for label, code in ROLE_ITEMS}
-
 
 class KnowledgeBaseView(BaseModuleView):
-    """3-pane desktop workspace for company knowledge base indexing and permission-filtered Q&A."""
+    """3-pane single-user desktop workspace for company knowledge base indexing, .zip sharing, and grounded Q&A."""
 
     def __init__(self, service: KnowledgeBaseService, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.service = service
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(8, 8, 8, 8)
-        root.setSpacing(8)
+        root.setContentsMargins(10, 10, 10, 10)
+        root.setSpacing(10)
 
         root.addWidget(
             create_step_guide(
-                "操作步驟：1. 左側點擊「選擇資料夾並自動讀入…」或選取／拖曳文件加入知識庫  →  "
-                "2. 上方選好「查詢部門權限」並直接輸入問題  →  3. 按藍色「查詢知識庫」，右側會顯示出自哪份文件"
+                "操作步驟：1. 左側點擊「選擇資料夾並自動讀入…」或匯入同事分享的「知識庫包 (.zip)」  →  "
+                "2. 上方輸入問題並按「查詢知識庫」  →  3. 可隨時點「匯出知識庫包 (.zip)」交給新人一鍵匯入"
             )
         )
 
-        # Top query / role bar (responsive wrap so 16pt font never overflows)
-        top = FlowLayout(h_spacing=8, v_spacing=6)
-        role_lbl = QLabel("查詢部門權限：")
-        role_lbl.setToolTip("依所選部門權限篩選可查詢的公司內部文件。")
-        top.addWidget(role_lbl)
-        self.query_role_combo = QComboBox()
-        for label, code in ROLE_ITEMS:
-            self.query_role_combo.addItem(label, code)
-        self.query_role_combo.setToolTip("依所選部門權限檢索對應可視範圍的公司文件")
-        top.addWidget(self.query_role_combo)
-
-        top.addWidget(QLabel("問題："))
+        # Clean full-width single-row search bar
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        lbl_q = QLabel("問題：")
         self.question_edit = QLineEdit()
-        self.question_edit.setMinimumWidth(260)
-        self.question_edit.setPlaceholderText("直接輸入問題，例如：合約交期、產品規格或報帳規定…")
+        self.question_edit.setPlaceholderText("直接輸入問題，例如：產品規格、標準交期、合約條款或公司規定…")
         self.question_edit.returnPressed.connect(self.on_run_action)
-        top.addWidget(self.question_edit)
-
         self.btn_ask = QPushButton("查詢知識庫")
         self.btn_ask.setProperty("primary", True)
+        self.btn_ask.setMinimumWidth(116)
         self.btn_ask.clicked.connect(self.on_run_action)
+        top.addWidget(lbl_q)
+        top.addWidget(self.question_edit, 1)
         top.addWidget(self.btn_ask)
         root.addLayout(top)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
 
-        # Left pane: Document ingestion & index list
+        # ---- Left pane: Clean 2-card layout (Import/Share + Indexed Documents) ----
         left = QWidget()
         left_lay = QVBoxLayout(left)
         left_lay.setContentsMargins(0, 0, 0, 0)
+        left_lay.setSpacing(8)
 
-        role_row = QHBoxLayout()
-        role_row.addWidget(QLabel("這份檔案誰能看："))
-        self.ingest_role_combo = QComboBox()
-        for label, code in ROLE_ITEMS:
-            self.ingest_role_combo.addItem(label, code)
-        role_row.addWidget(self.ingest_role_combo)
-        left_lay.addLayout(role_row)
+        import_group = QGroupBox("1. 匯入文件與知識庫包")
+        imp_lay = QVBoxLayout(import_group)
+        imp_lay.setSpacing(8)
 
         self.drop_list = DropFileListWidget(
             SUPPORTED_DOC_EXTENSIONS,
-            placeholder="將公司文件或整個資料夾拖曳至此處\n或點擊下方「選擇資料夾並自動讀入…」",
+            placeholder="將文件或整個資料夾拖曳至此處\n或點擊下方按鈕自動讀入",
         )
-        self.drop_list.setMaximumHeight(125)
-        left_lay.addWidget(self.drop_list)
+        self.drop_list.setMinimumHeight(88)
+        self.drop_list.setMaximumHeight(115)
+        imp_lay.addWidget(self.drop_list)
 
         self.btn_pick_folder = QPushButton("選擇資料夾並自動讀入…")
         self.btn_pick_folder.setProperty("teal", True)
-        self.btn_pick_folder.setToolTip("選取資料夾後自動遞迴掃描並將所有支援格式（Word / Excel / PDF / TXT / MD / CSV）一併記進知識庫")
+        self.btn_pick_folder.setToolTip(
+            "選取資料夾後自動遞迴掃描並將所有支援格式（Word / Excel / PDF / TXT / MD / CSV）一併記進知識庫"
+        )
         self.btn_pick_folder.clicked.connect(self.on_import_folder_action)
-        left_lay.addWidget(self.btn_pick_folder)
+        imp_lay.addWidget(self.btn_pick_folder)
 
-        ingest_btns = QHBoxLayout()
+        file_row = QHBoxLayout()
+        file_row.setSpacing(6)
         self.btn_pick_files = QPushButton("選擇文件…")
         self.btn_pick_files.clicked.connect(self.on_import_action)
-        self.btn_index = QPushButton("讀入上方清單檔案")
+        self.btn_index = QPushButton("讀入待匯入清單")
         self.btn_index.clicked.connect(self._on_index_clicked)
-        ingest_btns.addWidget(self.btn_pick_files)
-        ingest_btns.addWidget(self.btn_index)
-        left_lay.addLayout(ingest_btns)
+        file_row.addWidget(self.btn_pick_files, 1)
+        file_row.addWidget(self.btn_index, 1)
+        imp_lay.addLayout(file_row)
 
-        left_lay.addWidget(QLabel("系統已讀入的公司文件："))
-        self.doc_table = QTableWidget(0, 3)
+        pack_row = QHBoxLayout()
+        pack_row.setSpacing(6)
+        self.btn_export_kb = QPushButton("匯出知識包")
+        self.btn_export_kb.setToolTip("將目前整個知識庫（含索引與原檔）打包成單一 .zip 壓縮檔，方便交給新人或同事")
+        self.btn_export_kb.clicked.connect(self.on_export_kb_package)
+        self.btn_import_kb = QPushButton("匯入知識包")
+        self.btn_import_kb.setToolTip("一鍵匯入同事分享的知識庫 .zip 壓縮包（亦支援直接匯入含多份文件的 .zip）")
+        self.btn_import_kb.clicked.connect(self.on_import_kb_package)
+        pack_row.addWidget(self.btn_export_kb, 1)
+        pack_row.addWidget(self.btn_import_kb, 1)
+        imp_lay.addLayout(pack_row)
+
+        left_lay.addWidget(import_group)
+
+        docs_group = QGroupBox("2. 已建立的知識庫文件")
+        docs_lay = QVBoxLayout(docs_group)
+        docs_lay.setSpacing(8)
+
+        self.doc_table = QTableWidget(0, 2)
         configure_accessible_table(self.doc_table)
-        self.doc_table.setHorizontalHeaderLabels(["檔名", "權限部門", "片段數"])
-        self.doc_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        self.doc_table.setColumnWidth(0, 185)
-        self.doc_table.setColumnWidth(1, 78)
-        self.doc_table.setColumnWidth(2, 58)
+        self.doc_table.setHorizontalHeaderLabels(["檔名", "片段數"])
+        doc_hdr = self.doc_table.horizontalHeader()
+        doc_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        doc_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.doc_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.doc_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.doc_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.doc_table.customContextMenuRequested.connect(self._show_doc_context_menu)
-        left_lay.addWidget(self.doc_table, 1)
+        docs_lay.addWidget(self.doc_table, 1)
 
-        # Single-doc removal and destructive Clear KB
-        bottom_btns = FlowLayout(h_spacing=6, v_spacing=4)
+        bottom_row = QHBoxLayout()
+        bottom_row.setSpacing(6)
         self.btn_remove_selected = QPushButton("移除選取文件")
         self.btn_remove_selected.setToolTip("只從知識庫移除上方目前選取的這份文件")
         self.btn_remove_selected.clicked.connect(self._on_remove_selected_doc)
-        btn_clear_kb = QPushButton("清空全部文件")
-        btn_clear_kb.setProperty("danger", True)
-        btn_clear_kb.clicked.connect(self._on_clear_kb)
-        bottom_btns.addWidget(self.btn_remove_selected)
-        bottom_btns.addWidget(btn_clear_kb)
-        left_lay.addLayout(bottom_btns)
+        self.btn_clear_kb = QPushButton("清空全部文件")
+        self.btn_clear_kb.setProperty("danger", True)
+        self.btn_clear_kb.clicked.connect(self._on_clear_kb)
+        bottom_row.addWidget(self.btn_remove_selected, 1)
+        bottom_row.addWidget(self.btn_clear_kb, 1)
+        docs_lay.addLayout(bottom_row)
+
+        left_lay.addWidget(docs_group, 1)
         self.splitter.addWidget(left)
 
-        # Middle pane: Grounded Answer
-        mid = QGroupBox("記憶庫回答（無足夠依據時明確拒答，嚴禁編造）")
+        # ---- Middle pane: Grounded Answer ----
+        mid = QGroupBox("知識庫回答（無足夠依據時明確拒答，嚴禁編造）")
         mid_lay = QVBoxLayout(mid)
+        mid_lay.setSpacing(8)
         self.meta_label = QLabel("檢索狀態：待提問")
         mid_lay.addWidget(self.meta_label)
         self.answer_browser = QTextBrowser()
         mid_lay.addWidget(self.answer_browser, 1)
         self.splitter.addWidget(mid)
 
-        # Right pane: Citation evidence table
+        # ---- Right pane: Citation evidence table ----
         right = QGroupBox("回答來源（出自哪份文件與段落）")
         right_lay = QVBoxLayout(right)
-        self.cite_table = QTableWidget(0, 4)
+        right_lay.setSpacing(8)
+        self.cite_table = QTableWidget(0, 3)
         configure_accessible_table(self.cite_table)
-        self.cite_table.setHorizontalHeaderLabels(["來源檔名", "頁碼／段落", "權限", "相似度"])
-        self.cite_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        self.cite_table.setColumnWidth(0, 175)
-        self.cite_table.setColumnWidth(1, 86)
-        self.cite_table.setColumnWidth(2, 74)
-        self.cite_table.setColumnWidth(3, 64)
+        self.cite_table.setHorizontalHeaderLabels(["來源檔名", "頁碼／段落", "相似度"])
+        cite_hdr = self.cite_table.horizontalHeader()
+        cite_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        cite_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        cite_hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.cite_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.cite_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.cite_table.currentCellChanged.connect(self._on_cite_selected)
         right_lay.addWidget(self.cite_table, 1)
         right_lay.addWidget(QLabel("選中片段原文："))
         self.snippet_viewer = QTextBrowser()
-        self.snippet_viewer.setMaximumHeight(160)
+        self.snippet_viewer.setMaximumHeight(165)
         right_lay.addWidget(self.snippet_viewer)
         self.splitter.addWidget(right)
 
-        self.splitter.setSizes([335, 395, 405])
+        self.splitter.setSizes([355, 385, 395])
         for i in range(self.splitter.count()):
-            self.splitter.widget(i).setMinimumWidth(140)
+            self.splitter.widget(i).setMinimumWidth(240 if i == 0 else 180)
         root.addWidget(self.splitter, 1)
         self._last_answer: KnowledgeAnswer | None = None
         self.refresh_doc_table()
 
     def on_font_changed(self, font_pt: int) -> None:
-        scale = max(1.0, font_pt / 11.0)
-        self.doc_table.setColumnWidth(0, int(185 * scale))
-        self.doc_table.setColumnWidth(1, int(82 * scale))
-        self.doc_table.setColumnWidth(2, int(62 * scale))
-        self.cite_table.setColumnWidth(0, int(175 * scale))
-        self.cite_table.setColumnWidth(1, int(88 * scale))
-        self.cite_table.setColumnWidth(2, int(76 * scale))
-        self.cite_table.setColumnWidth(3, int(68 * scale))
+        self.doc_table.resizeColumnToContents(1)
+        self.cite_table.resizeColumnToContents(1)
+        self.cite_table.resizeColumnToContents(2)
 
     def reset_layout(self) -> None:
-        self.splitter.setSizes([335, 395, 405])
+        self.splitter.setSizes([355, 385, 395])
 
     def refresh_doc_table(self) -> None:
         docs = self.service.db.list_kb_documents()
@@ -207,10 +207,14 @@ class KnowledgeBaseView(BaseModuleView):
         for r, d in enumerate(docs):
             name_item = QTableWidgetItem(d["filename"])
             name_item.setData(Qt.ItemDataRole.UserRole, int(d["doc_id"]))
+            name_item.setToolTip(str(d.get("source_path") or d["filename"]))
             self.doc_table.setItem(r, 0, name_item)
-            self.doc_table.setItem(r, 1, QTableWidgetItem(ROLE_LABEL_MAP.get(d["access_role"], d["access_role"])))
-            self.doc_table.setItem(r, 2, QTableWidgetItem(str(d["chunk_count"])))
-        self.btn_remove_selected.setEnabled(len(docs) > 0)
+            cnt_item = QTableWidgetItem(str(d["chunk_count"]))
+            cnt_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.doc_table.setItem(r, 1, cnt_item)
+        has_docs = len(docs) > 0
+        self.btn_remove_selected.setEnabled(has_docs)
+        self.btn_export_kb.setEnabled(has_docs)
         self.emit_count_summary(f"知識庫已讀入：{len(docs)} 份")
 
     def _on_remove_selected_doc(self) -> None:
@@ -227,7 +231,7 @@ class KnowledgeBaseView(BaseModuleView):
             return
         self.service.db.delete_kb_document(int(doc_id))
         self.refresh_doc_table()
-        self.status_message.emit(f"已從記憶庫移除「{doc_name}」。")
+        self.status_message.emit(f"已從知識庫移除「{doc_name}」。")
 
     def _show_doc_context_menu(self, pos) -> None:
         row = self.doc_table.rowAt(pos.y())
@@ -235,7 +239,7 @@ class KnowledgeBaseView(BaseModuleView):
             return
         self.doc_table.selectRow(row)
         menu = QMenu(self)
-        act_del = QAction("從記憶庫移除此文件", self)
+        act_del = QAction("從知識庫移除此文件", self)
         act_del.triggered.connect(self._on_remove_selected_doc)
         menu.addAction(act_del)
         menu.exec(self.doc_table.viewport().mapToGlobal(pos))
@@ -264,14 +268,13 @@ class KnowledgeBaseView(BaseModuleView):
                 f"在「{folder.name}」及其子資料夾中未找到可讀入的文件格式（支援：.txt / .md / .csv / .doc / .docx / .xlsx / .pdf；已略過 {skipped} 個其他檔案）。",
             )
             return
-        role = str(self.ingest_role_combo.currentData() or "public")
         self.status_message.emit(
             f"已從「{folder.name}」找到 {len(supported)} 份支援文件（略過 {skipped} 份非支援檔），正在自動寫入知識庫…"
         )
         self.run_in_background(
             self.service.index_folder,
             folder,
-            access_role=role,
+            access_role="public",
             on_success=self._on_index_done,
             on_error=lambda err: show_friendly_error(self, "資料夾批次建立索引失敗", err),
         )
@@ -291,8 +294,7 @@ class KnowledgeBaseView(BaseModuleView):
         if not paths:
             show_friendly_error(self, "尚未選擇文件", "請先拖放、選取檔案，或點擊「選擇資料夾並自動讀入…」。")
             return
-        role = str(self.ingest_role_combo.currentData() or "public")
-        pairs = [(p, role) for p in paths]
+        pairs = [(p, "public") for p in paths]
         self.run_in_background(
             self.service.index_files,
             pairs,
@@ -310,6 +312,83 @@ class KnowledgeBaseView(BaseModuleView):
             msg += f"（{len(summary['warnings'])} 個提醒）"
         self.status_message.emit(msg)
 
+    def on_export_action(self) -> None:
+        self.on_export_kb_package()
+
+    def on_export_kb_package(self) -> None:
+        if not self.service.db.list_kb_documents():
+            show_friendly_error(self, "知識庫為空", "請先讀入至少一份公司文件，再匯出知識庫壓縮包。")
+            return
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        default_path = str(get_exports_dir("kb_packages") / f"AIWORK_知識庫包_{stamp}.zip")
+        out_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "匯出知識庫壓縮包（可分享給新人直接匯入）",
+            default_path,
+            "知識庫壓縮包 (*.zip)",
+        )
+        if not out_path:
+            return
+        self.run_in_background(
+            self.service.export_kb_package,
+            out_path,
+            on_success=self._on_export_kb_done,
+            on_error=lambda err: show_friendly_error(self, "匯出知識庫包失敗", err),
+        )
+
+    def _on_export_kb_done(self, info: dict) -> None:
+        zip_p = info["zip_path"]
+        summary = (
+            f"知識庫壓縮包已匯出完成！\n\n"
+            f"• 檔案位置：{zip_p}\n"
+            f"• 包含文件：{info['doc_count']} 份（共 {info['chunk_count']} 個知識片段）\n"
+            f"• 附帶原始檔案：{info.get('originals_added', 0)} 份\n\n"
+            f"將此 .zip 檔交給新人或同事，點擊「匯入知識庫包 (.zip)」即可秒速完成匯入。"
+        )
+        self.status_message.emit(f"已匯出知識庫壓縮包：{Path(zip_p).name}")
+        show_export_success_dialog(self, "匯出知識庫包完成", summary, primary_file=zip_p)
+
+    def on_import_kb_package(self) -> None:
+        zip_file, _ = QFileDialog.getOpenFileName(
+            self,
+            "選取知識庫壓縮包 (.zip)",
+            "",
+            "壓縮檔 (*.zip)",
+        )
+        if not zip_file:
+            return
+        replace = False
+        if self.service.db.list_kb_documents():
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Question)
+            box.setWindowTitle("選擇匯入方式")
+            box.setText("目前知識庫已有文件，請問要如何匯入這份知識庫壓縮包？")
+            btn_merge = box.addButton("合併加入（保留現有）", QMessageBox.ButtonRole.AcceptRole)
+            btn_replace = box.addButton("清空後完整替換", QMessageBox.ButtonRole.DestructiveRole)
+            btn_cancel = box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            clicked = box.clickedButton()
+            if clicked is btn_cancel or clicked is None:
+                return
+            replace = clicked is btn_replace
+            _ = btn_merge
+        self.import_kb_package_file(Path(zip_file), replace_existing=replace)
+
+    def import_kb_package_file(self, zip_path: Path | str, replace_existing: bool = False) -> None:
+        self.run_in_background(
+            self.service.import_kb_package,
+            zip_path,
+            replace_existing=replace_existing,
+            on_success=self._on_import_kb_done,
+            on_error=lambda err: show_friendly_error(self, "匯入知識庫包失敗", err),
+        )
+
+    def _on_import_kb_done(self, summary: dict) -> None:
+        self.refresh_doc_table()
+        msg = f"知識庫包匯入完成：共載入 {summary['indexed_docs']} 份文件、{summary['total_chunks']} 個知識片段。"
+        self.status_message.emit(msg)
+        QMessageBox.information(self, "匯入知識庫包完成", msg)
+
     def _on_clear_kb(self) -> None:
         if QMessageBox.question(self, "確認清空", "確定要清除目前所有已索引的知識庫文件嗎？") == QMessageBox.StandardButton.Yes:
             self.service.db.clear_kb()
@@ -323,11 +402,10 @@ class KnowledgeBaseView(BaseModuleView):
         if not q:
             show_friendly_error(self, "請輸入問題", "請先於上方問題欄輸入您想查詢的公司內部資訊。")
             return
-        role = str(self.query_role_combo.currentData() or "public")
         self.run_in_background(
             self.service.ask,
             q,
-            user_role=role,
+            user_role="admin",
             on_success=self._on_answer_ready,
             on_error=lambda err: show_friendly_error(self, "查詢失敗", err),
         )
@@ -335,18 +413,16 @@ class KnowledgeBaseView(BaseModuleView):
     def _on_answer_ready(self, ans: KnowledgeAnswer) -> None:
         self._last_answer = ans
         flag = "已找到足夠依據" if ans.has_sufficient_evidence else "查無足夠資料（拒答保護）"
-        role_zh = ROLE_LABEL_MAP.get(ans.user_role, ans.user_role)
         mode_zh = "語意＋全文混合搜尋" if "Embedding" in ans.retrieval_mode else "內建全文搜尋"
-        self.meta_label.setText(
-            f"搜尋方式：{mode_zh} ｜ 提問部門：{role_zh} ｜ 判定：{flag}"
-        )
+        self.meta_label.setText(f"搜尋方式：{mode_zh} ｜ 判定：{flag}")
         self.answer_browser.setPlainText(ans.answer)
         self.cite_table.setRowCount(len(ans.citations))
         for r, c in enumerate(ans.citations):
             self.cite_table.setItem(r, 0, QTableWidgetItem(c.filename))
             self.cite_table.setItem(r, 1, QTableWidgetItem(c.page_or_section))
-            self.cite_table.setItem(r, 2, QTableWidgetItem(ROLE_LABEL_MAP.get(c.access_role, c.access_role)))
-            self.cite_table.setItem(r, 3, QTableWidgetItem(f"{int(round(c.score * 100))}%"))
+            sim_item = QTableWidgetItem(f"{int(round(c.score * 100))}%")
+            sim_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.cite_table.setItem(r, 2, sim_item)
         if ans.citations:
             self.cite_table.selectRow(0)
             self.snippet_viewer.setPlainText(ans.citations[0].content)
