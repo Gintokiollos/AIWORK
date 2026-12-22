@@ -12,10 +12,21 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+
     print("=== 1/2 產生六大模組測試資料 ===")
     gen = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "generate_test_data.py")],
         cwd=str(ROOT),
+        env=env,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -27,7 +38,6 @@ def main() -> int:
         return gen.returncode
 
     print("=== 2/2 執行 pytest 全量自動化測試（含無頭 UI 冒煙測試） ===")
-    env = dict(os.environ)
     env["QT_QPA_PLATFORM"] = "offscreen"
     env["AI_MODE"] = "mock"
 

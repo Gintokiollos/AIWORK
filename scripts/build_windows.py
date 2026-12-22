@@ -58,6 +58,12 @@ def _zip_directory(src_dir: Path, zip_path: Path) -> Path:
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = argparse.ArgumentParser(description="Build standalone Windows AIWORK executable and release zip.")
     parser.add_argument("--no-ffmpeg", action="store_true", help="Do not bundle local ffmpeg/ffprobe into bin/.")
     parser.add_argument("--no-zip", action="store_true", help="Skip generating the distributable release zip.")
