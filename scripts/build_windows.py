@@ -65,7 +65,10 @@ def main() -> int:
 
     build_dir = ROOT / "build"
     dist_dir = ROOT / "dist"
-    target_dir = dist_dir / APP_NAME
+    stage_dist = build_dir / "_dist_stage"
+    if stage_dist.exists():
+        shutil.rmtree(stage_dist, ignore_errors=True)
+    stage_target = stage_dist / APP_NAME
     ico_path = _generate_app_ico(build_dir / "aiwork.ico")
     print(f"[1/4] Generated Windows icon: {ico_path}")
 
@@ -82,7 +85,7 @@ def main() -> int:
         "--icon",
         str(ico_path),
         "--distpath",
-        str(dist_dir),
+        str(stage_dist),
         "--workpath",
         str(build_dir / "pyinstaller_work"),
         "--specpath",
@@ -145,11 +148,11 @@ def main() -> int:
     # Include .env.example template (never real .env!)
     env_example = ROOT / ".env.example"
     if env_example.exists():
-        shutil.copy2(env_example, target_dir / ".env.example")
+        shutil.copy2(env_example, stage_target / ".env.example")
 
-    # Optionally bundle ffmpeg/ffprobe into dist/AIWORK/bin/ for zero-prerequisite video features
+    # Optionally bundle ffmpeg/ffprobe into bin/ for zero-prerequisite video features
     if not args.no_ffmpeg:
-        bin_dir = target_dir / "bin"
+        bin_dir = stage_target / "bin"
         bundled: list[str] = []
         for tool in ("ffmpeg", "ffprobe"):
             found = shutil.which(tool)
@@ -164,15 +167,47 @@ def main() -> int:
     else:
         print("[3/4] Skipped bundling ffmpeg/ffprobe (--no-ffmpeg).")
 
+    dist_dir.mkdir(parents=True, exist_ok=True)
     if not args.no_zip:
         zip_path = dist_dir / f"{APP_NAME}-Windows-v{APP_VERSION}.zip"
-        _zip_directory(target_dir, zip_path)
+        _zip_directory(stage_target, zip_path)
         size_mb = zip_path.stat().st_size / (1024 * 1024)
         print(f"[4/4] Created release archive: {zip_path} ({size_mb:.1f} MB)")
     else:
         print("[4/4] Skipped release zip (--no-zip).")
 
-    print(f"Done! Executable ready at: {target_dir / f'{APP_NAME}.exe'}")
+    # Copy staged build into dist/AIWORK (preserving .env/data), or dist/AIWORK-vX.Y.Z if dist/AIWORK is locked
+    final_dir = dist_dir / APP_NAME
+    try:
+        if final_dir.exists():
+            for child in list(final_dir.iterdir()):
+                if child.name.lower() in (".env", "data"):
+                    continue
+                if child.is_dir():
+                    shutil.rmtree(child)
+                else:
+                    child.unlink()
+        else:
+            final_dir.mkdir(parents=True, exist_ok=True)
+        for child in stage_target.iterdir():
+            dst = final_dir / child.name
+            if child.is_dir():
+                shutil.copytree(child, dst, dirs_exist_ok=True)
+            else:
+                shutil.copy2(child, dst)
+    except PermissionError:
+        final_dir = dist_dir / f"{APP_NAME}-v{APP_VERSION}"
+        if final_dir.exists():
+            shutil.rmtree(final_dir, ignore_errors=True)
+        shutil.copytree(stage_target, final_dir)
+        print(f"Note: dist/{APP_NAME} is currently running; placed new build at: {final_dir}")
+
+    shutil.rmtree(stage_dist, ignore_errors=True)
+    preserved_backup = build_dir / "_preserved_runtime"
+    if preserved_backup.exists():
+        shutil.rmtree(preserved_backup, ignore_errors=True)
+
+    print(f"Done! Executable ready at: {final_dir / f'{APP_NAME}.exe'}")
     return 0
 
 
