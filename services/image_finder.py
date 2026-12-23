@@ -656,3 +656,163 @@ class ImageFinderService:
                 output_path=str(csv_path.resolve()),
             )
         return csv_path
+
+    def compare_drawings(
+        self,
+        old_path: Path | str,
+        new_path: Path | str,
+        output_dir: Optional[Path] = None,
+    ) -> Dict[str, Any]:
+        """Compare baseline (old) vs updated (new) engineering drawings (.dxf/.pdf) or site photos for deviations."""
+        from PIL import Image, ImageChops
+
+        p_old = Path(old_path)
+        p_new = Path(new_path)
+        if not p_old.exists() or not p_new.exists():
+            raise FileNotFoundError("找不到要進行比對的基準圖或新版圖檔。")
+
+        out_dir = Path(output_dir) if output_dir else get_exports_dir("drawing_diffs")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+        meta_old = prepare_drawing(p_old)
+        meta_new = prepare_drawing(p_new)
+
+        def _diff_counts(d_old: Dict[str, int], d_new: Dict[str, int]) -> List[Dict[str, Any]]:
+            diffs: List[Dict[str, Any]] = []
+            for key in sorted(set(d_old.keys()) | set(d_new.keys())):
+                v1 = int(d_old.get(key, 0) or 0)
+                v2 = int(d_new.get(key, 0) or 0)
+                if v1 != v2:
+                    delta = v2 - v1
+                    status = "新增" if v1 == 0 else ("刪除" if v2 == 0 else ("增加" if delta > 0 else "減少"))
+                    diffs.append({"name": key, "old": v1, "new": v2, "delta": delta, "status": status})
+            return diffs
+
+        layer_diffs = _diff_counts(meta_old.layers, meta_new.layers)
+        block_diffs = _diff_counts(meta_old.blocks, meta_new.blocks)
+        entity_diffs = _diff_counts(meta_old.entity_counts, meta_new.entity_counts)
+
+        ann_old_set = {a.strip() for a in meta_old.annotations if a.strip()}
+        ann_new_set = {a.strip() for a in meta_new.annotations if a.strip()}
+        ann_added = sorted(ann_new_set - ann_old_set)[:40]
+        ann_removed = sorted(ann_old_set - ann_new_set)[:40]
+
+        # Numeric deviation highlights (extract numbers/dimensions that appeared or disappeared)
+        num_re = re.compile(r"\b\d+(?:\.\d+)?(?:\s*(?:mm|cm|m|kw|kva|a|v|hz|%|台|組|套|個|點))?\b", re.IGNORECASE)
+        nums_old = {m.group(0).strip() for a in ann_old_set for m in num_re.finditer(a)}
+        nums_new = {m.group(0).strip() for a in ann_new_set for m in num_re.finditer(a)}
+        numeric_deviations: List[str] = []
+        for bd in block_diffs:
+            sign = "+" if bd["delta"] > 0 else ""
+            numeric_deviations.append(f"點位／圖塊「{bd['name']}」：{bd['old']} → {bd['new']}（{sign}{bd['delta']}）")
+        for ld in layer_diffs:
+            sign = "+" if ld["delta"] > 0 else ""
+            numeric_deviations.append(f"圖層「{ld['name']}」實體數：{ld['old']} → {ld['new']}（{sign}{ld['delta']}）")
+        removed_nums = sorted(nums_old - nums_new)[:15]
+        added_nums = sorted(nums_new - nums_old)[:15]
+        if removed_nums or added_nums:
+            numeric_deviations.append(
+                f"標註數值變動：原圖獨有 [{', '.join(removed_nums) or '無'}] ｜ 新圖新增 [{', '.join(added_nums) or '無'}]"
+            )
+
+        # Visual pixel diff overlay image
+        diff_img_path = out_dir / f"diff_overlay_{stamp}.png"
+        visual_change_pct = 0.0
+        prev_old = Path(meta_old.preview_image_path) if meta_old.preview_image_path else p_old
+        prev_new = Path(meta_new.preview_image_path) if meta_new.preview_image_path else p_new
+        try:
+            with Image.open(prev_old) as im_a, Image.open(prev_new) as im_b:
+                rgb_a = im_a.convert("RGB")
+                rgb_b = im_b.convert("RGB")
+                target_w = min(1200, max(rgb_a.width, rgb_b.width))
+                target_h = min(900, max(rgb_a.height, rgb_b.height))
+                rgb_a = rgb_a.resize((target_w, target_h))
+                rgb_b = rgb_b.resize((target_w, target_h))
+                diff_rgb = ImageChops.difference(rgb_a, rgb_b)
+                diff_gray = diff_rgb.convert("L")
+                mask = diff_gray.point(lambda v: 255 if v > 24 else 0)
+                hist = mask.histogram()
+                changed_px = hist[255] if len(hist) > 255 else 0
+                total_px = max(1, target_w * target_h)
+                visual_change_pct = round(changed_px * 100.0 / total_px, 2)
+
+                # Create clean faded grayscale base + vivid red overlay on changed regions
+                base_gray = rgb_b.convert("L").convert("RGB")
+                overlay = Image.new("RGB", (target_w, target_h), (239, 68, 68))
+                blended = Image.composite(overlay, base_gray, mask)
+                blended.save(diff_img_path, format="PNG")
+        except Exception:
+            diff_img_path = Path("")
+
+        # Summary text
+        summary_lines = [
+            f"基準圖（舊）：{p_old.name}（{meta_old.file_type.upper()}）",
+            f"對照圖（新）：{p_new.name}（{meta_new.file_type.upper()}）",
+            f"視覺畫面差異比例：{visual_change_pct:.2f}%",
+            f"點位／圖塊差異：{len(block_diffs)} 項 ｜ 圖層差異：{len(layer_diffs)} 項 ｜ 標註變更：+{len(ann_added)} / -{len(ann_removed)}",
+        ]
+        if numeric_deviations:
+            summary_lines.append("\n【數據與點位偏差明細】")
+            summary_lines.extend(f"• {line}" for line in numeric_deviations[:20])
+        if ann_added or ann_removed:
+            summary_lines.append("\n【標註文字變更】")
+            for a in ann_added[:10]:
+                summary_lines.append(f"• [新增] {a}")
+            for r_txt in ann_removed[:10]:
+                summary_lines.append(f"• [移除] {r_txt}")
+        if not numeric_deviations and not ann_added and not ann_removed and visual_change_pct < 0.2:
+            summary_lines.append("\n結論：兩份圖檔在結構點位、標註文字與視覺畫面上無顯著差異。")
+
+        summary_text = "\n".join(summary_lines)
+
+        # Save Markdown & HTML report
+        md_path = out_dir / f"drawing_diff_{stamp}.md"
+        html_path = out_dir / f"drawing_diff_{stamp}.html"
+        md_path.write_text(f"# 工程圖／巡查照前後差異核對報告\n\n{summary_text}\n", encoding="utf-8")
+
+        import html as _html
+
+        img_tag = (
+            f'<img src="{_html.escape(diff_img_path.name)}" style="max-width:100%;border:1px solid #cbd5e1;border-radius:8px;"/>'
+            if diff_img_path and diff_img_path.exists()
+            else ""
+        )
+        html_doc = (
+            "<!DOCTYPE html><html lang='zh-Hant'><head><meta charset='utf-8'/>"
+            "<title>工程圖與巡查照差異核對報告</title>"
+            "<style>body{font-family:'Microsoft JhengHei',sans-serif;max-width:920px;margin:24px auto;padding:0 18px;color:#0f172a;line-height:1.65;}"
+            "h1{color:#1e3a8a;border-bottom:2px solid #2563eb;padding-bottom:6px;}"
+            "pre{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px;white-space:pre-wrap;font-family:inherit;}"
+            "</style></head><body>"
+            "<h1>工程圖／巡查相片前後差異與數據偏差核對報告</h1>"
+            f"<pre>{_html.escape(summary_text)}</pre>"
+            f"<h2>視覺差異高亮對比圖（紅色標註為變更區域）</h2>{img_tag}"
+            "</body></html>"
+        )
+        html_path.write_text(html_doc, encoding="utf-8")
+
+        if self.db:
+            self.db.log_task(
+                module="工程圖差異比對",
+                title=f"比對：{p_old.name} vs {p_new.name}",
+                status="完成",
+                summary=f"畫面差異 {visual_change_pct:.2f}%｜點位差異 {len(block_diffs)} 項｜圖層差異 {len(layer_diffs)} 項",
+                output_path=str(html_path.resolve()),
+            )
+
+        return {
+            "old_filename": p_old.name,
+            "new_filename": p_new.name,
+            "visual_change_pct": visual_change_pct,
+            "layer_diffs": layer_diffs,
+            "block_diffs": block_diffs,
+            "entity_diffs": entity_diffs,
+            "annotation_added": ann_added,
+            "annotation_removed": ann_removed,
+            "numeric_deviations": numeric_deviations,
+            "summary_text": summary_text,
+            "diff_image_path": str(diff_img_path.resolve()) if (diff_img_path and diff_img_path.exists()) else "",
+            "report_md_path": str(md_path.resolve()),
+            "report_html_path": str(html_path.resolve()),
+        }

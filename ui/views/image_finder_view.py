@@ -9,6 +9,7 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
+    QDialog,
     QFileDialog,
     QFormLayout,
     QGroupBox,
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QTextBrowser,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -101,10 +103,14 @@ class ImageFinderView(BaseModuleView):
         self.btn_export = QPushButton("匯出 CSV")
         self.btn_export.setEnabled(False)
         self.btn_export.clicked.connect(self.on_export_action)
+        self.btn_diff_compare = QPushButton("前後圖檔差異比對…")
+        self.btn_diff_compare.setToolTip("比對基準圖／舊版圖 vs 新版圖／現場照的點位數量、圖層、標註數值與視覺畫面差異")
+        self.btn_diff_compare.clicked.connect(self._on_open_diff_dialog)
 
         top.addWidget(self.ref_path_edit)
         top.addWidget(btn_ref)
         top.addWidget(btn_run)
+        top.addWidget(self.btn_diff_compare)
         top.addWidget(self.btn_export_report)
         top.addWidget(self.btn_export)
         root.addLayout(top)
@@ -441,3 +447,106 @@ class ImageFinderView(BaseModuleView):
             primary_file=docx_p,
             preview_file=html_p,
         )
+
+    def _on_open_diff_dialog(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("工程圖／巡查照前後差異與數據偏差核對")
+        dlg.resize(780, 620)
+        lay = QVBoxLayout(dlg)
+        lay.setSpacing(8)
+
+        form = QFormLayout()
+        old_ed = QLineEdit()
+        old_ed.setPlaceholderText("選擇基準圖／舊版工程圖或原現場照片 (.dxf / .pdf / .png / .jpg)")
+        new_ed = QLineEdit()
+        new_ed.setPlaceholderText("選擇新版工程圖或最新巡查照片 (.dxf / .pdf / .png / .jpg)")
+
+        # Pre-fill if the user already queued 2 files in the left list
+        queued = self.img_list.get_file_paths()
+        if len(queued) >= 2:
+            old_ed.setText(queued[0])
+            new_ed.setText(queued[1])
+
+        def _pick(target_ed: QLineEdit, title: str) -> None:
+            f, _ = QFileDialog.getOpenFileName(
+                dlg,
+                title,
+                "",
+                "工程圖與影像 (*.dxf *.pdf *.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff);;所有檔案 (*.*)",
+            )
+            if f:
+                target_ed.setText(f)
+
+        row_a = QHBoxLayout()
+        btn_a = QPushButton("選取…")
+        btn_a.clicked.connect(lambda: _pick(old_ed, "選取基準圖／舊版圖檔"))
+        row_a.addWidget(old_ed, 1)
+        row_a.addWidget(btn_a)
+
+        row_b = QHBoxLayout()
+        btn_b = QPushButton("選取…")
+        btn_b.clicked.connect(lambda: _pick(new_ed, "選取新版圖／現場對照圖檔"))
+        row_b.addWidget(new_ed, 1)
+        row_b.addWidget(btn_b)
+
+        form.addRow("基準圖／舊版 (A)：", row_a)
+        form.addRow("新版圖／現場 (B)：", row_b)
+        lay.addLayout(form)
+
+        action_row = QHBoxLayout()
+        btn_go = QPushButton("開始執行差異與數據偏差比對")
+        btn_go.setProperty("primary", True)
+        btn_open_rep = QPushButton("開啟網頁版差異報告")
+        btn_open_rep.setProperty("teal", True)
+        btn_open_rep.setEnabled(False)
+        action_row.addWidget(btn_go, 1)
+        action_row.addWidget(btn_open_rep)
+        lay.addLayout(action_row)
+
+        img_lbl = QLabel("視覺差異高亮預覽區（紅色代表變更區域）")
+        img_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        img_lbl.setMinimumHeight(240)
+        img_lbl.setStyleSheet("border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px;")
+        lay.addWidget(img_lbl, 1)
+
+        summary_box = QTextBrowser()
+        summary_box.setMaximumHeight(200)
+        lay.addWidget(summary_box)
+
+        last_html: list[str] = [""]
+
+        def _run_compare() -> None:
+            pa, pb = old_ed.text().strip(), new_ed.text().strip()
+            if not pa or not pb:
+                show_friendly_error(dlg, "請選擇兩份圖檔", "請先分別選取基準圖 (A) 與對照圖 (B)。")
+                return
+            try:
+                res = self.service.compare_drawings(pa, pb)
+            except Exception as exc:
+                show_friendly_error(dlg, "圖檔差異比對失敗", str(exc))
+                return
+            summary_box.setPlainText(res["summary_text"])
+            if res.get("diff_image_path") and Path(res["diff_image_path"]).exists():
+                pix = QPixmap(res["diff_image_path"])
+                if not pix.isNull():
+                    img_lbl.setPixmap(
+                        pix.scaled(720, 260, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                    )
+            last_html[0] = res.get("report_html_path", "")
+            btn_open_rep.setEnabled(bool(last_html[0]))
+            self.status_message.emit(
+                f"圖檔差異比對完成：畫面差異 {res['visual_change_pct']:.2f}%，點位差異 {len(res['block_diffs'])} 項。"
+            )
+
+        btn_go.clicked.connect(_run_compare)
+        btn_open_rep.clicked.connect(
+            lambda: show_export_success_dialog(
+                dlg,
+                "圖檔差異核對報告",
+                f"已匯出圖檔前後差異核對報告：\n{last_html[0]}",
+                primary_file=last_html[0],
+            )
+            if last_html[0]
+            else None
+        )
+        dlg.exec()

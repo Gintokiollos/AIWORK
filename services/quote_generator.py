@@ -400,8 +400,8 @@ class QuoteGeneratorService:
         """Write a clean standard CSV price list template that any company can fill and import."""
         p = Path(output_path)
         p.parent.mkdir(parents=True, exist_ok=True)
-        headers = ["sku", "name", "category", "unit", "unit_price", "currency", "max_discount", "tax_rate", "status", "specs", "aliases"]
-        sample_row = ["SKU-001", "範例產品名稱", "標準分類", "台", "1000", self.config.default_currency or "HKD", "0.15", str(self.config.default_tax_rate), "active", "請填寫產品規格", "別名1|別名2"]
+        headers = ["sku", "name", "category", "unit", "unit_price", "cost_price", "currency", "max_discount", "tax_rate", "status", "specs", "aliases"]
+        sample_row = ["SKU-001", "範例產品名稱", "標準分類", "台", "1000", "750", self.config.default_currency or "HKD", "0.15", str(self.config.default_tax_rate), "active", "請填寫產品規格", "別名1|別名2"]
         with p.open("w", encoding="utf-8-sig", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(headers)
@@ -847,6 +847,16 @@ class QuoteGeneratorService:
                 warnings.append(w)
 
             unit_price = raw_unit_price
+            cost_price = safe_float(prod.get("cost_price"), default=0.0, min_val=0.0)
+            net_unit_price = float(_money(Decimal(str(unit_price)) * (Decimal("1") - Decimal(str(disc)))))
+            if cost_price > 0 and net_unit_price + 1e-6 < cost_price:
+                w = (
+                    f"品項 {prod['sku']} 折後單價 {net_unit_price:,.2f} 低於成本底線 "
+                    f"{cost_price:,.2f}（防報蝕警示），需主管審核"
+                )
+                item_warns.append(w)
+                warnings.append(w)
+
             tax_rate = float(prod["tax_rate"])
             gross = _money(Decimal(str(unit_price)) * Decimal(str(effective_qty)))
             discount_amt = _money(Decimal(str(gross)) * Decimal(str(disc)))

@@ -5,10 +5,11 @@ from __future__ import annotations
 import html
 import math
 import re
+from datetime import date
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QDate, Qt, QUrl, Signal
+from PySide6.QtCore import QDate, QSettings, QTime, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -34,6 +35,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
     QTabWidget,
     QTextBrowser,
+    QTimeEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -262,8 +264,8 @@ class KeywordReportView(BaseModuleView):
             self.site_preset_combo.addItem(preset_label, ", ".join(domains))
         self.site_preset_combo.currentIndexChanged.connect(self._on_site_preset_changed)
 
-        self.sites_edit = QLineEdit("gov.mo, macaodaily.com")
-        self.sites_edit.setPlaceholderText("以逗號分隔指定網站，如：gov.mo, macaodaily.com, gov.hk")
+        self.sites_edit = QLineEdit(", ".join(next(iter(PRESET_MONITOR_SITES.values()))))
+        self.sites_edit.setPlaceholderText("以逗號分隔指定網站，如：dsop.gov.mo, iam.gov.mo, dsscu.gov.mo, bo.io.gov.mo, gcs.gov.mo")
 
         self.max_results_spin = QSpinBox()
         self.max_results_spin.setRange(5, 60)
@@ -300,6 +302,28 @@ class KeywordReportView(BaseModuleView):
         self.dedup_check = QCheckBox("自動排除重複項目")
         self.dedup_check.setChecked(True)
 
+        # Daily automatic scan schedule (e.g. 09:00 every morning -> auto-generates 1-page briefing)
+        self._radar_settings = QSettings("CompanyAIWorkbench", "TenderRadar")
+        self.daily_schedule_check = QCheckBox("每日定時自動巡查並產出簡報")
+        self.daily_schedule_check.setChecked(
+            bool(self._radar_settings.value("daily_enabled", False, type=bool))
+        )
+        self.daily_time_edit = QTimeEdit()
+        self.daily_time_edit.setDisplayFormat("HH:mm")
+        saved_hm = str(self._radar_settings.value("daily_time", "09:00") or "09:00")
+        qt_time = QTime.fromString(saved_hm, "HH:mm")
+        self.daily_time_edit.setTime(qt_time if qt_time.isValid() else QTime(9, 0))
+        self.daily_time_edit.setEnabled(self.daily_schedule_check.isChecked())
+        self.daily_schedule_check.toggled.connect(self._on_daily_schedule_changed)
+        self.daily_time_edit.timeChanged.connect(lambda _t: self._on_daily_schedule_changed(self.daily_schedule_check.isChecked()))
+        self._last_auto_scan_date: str = ""
+        self._pending_auto_digest: bool = False
+        self._daily_timer = QTimer(self)
+        self._daily_timer.setInterval(30_000)
+        self._daily_timer.timeout.connect(self._check_daily_schedule_tick)
+        if self.daily_schedule_check.isChecked():
+            self._daily_timer.start()
+
         form.addRow("關鍵詞：", self.keywords_edit)
         self.lbl_channel = QLabel("情報類型：")
         form.addRow(self.lbl_channel, self.channel_combo)
@@ -318,6 +342,7 @@ class KeywordReportView(BaseModuleView):
         form.addRow(self.start_date_check, self.start_date_edit)
         form.addRow(self.end_date_check, self.end_date_edit)
         form.addRow("", self.dedup_check)
+        form.addRow(self.daily_schedule_check, self.daily_time_edit)
 
         self.kpi_box = QTextBrowser()
         self.kpi_box.setMaximumHeight(130)
@@ -670,7 +695,16 @@ class KeywordReportView(BaseModuleView):
         if rep.search_mode == "web":
             self.status_message.emit(f"外網搜尋整理完成：共整理 {rep.matched_rows} 篇有效資訊。")
             self.emit_count_summary(f"外網整理：{rep.matched_rows} 篇（{len(rep.by_region)} 個來源）")
+            if getattr(self, "_pending_auto_digest", False):
+                self._pending_auto_digest = False
+                try:
+                    res = self.service.push_report_digest(rep)
+                    self._last_output_path = Path(res.digest_html_path) if res.digest_html_path else None
+                    self.status_message.emit(f"每日定時巡查完成！已自動產出《每日簡報》：{Path(res.digest_html_path).name}")
+                except Exception as exc:
+                    self.status_message.emit(f"每日定時簡報輸出失敗：{exc}")
         else:
+            self._pending_auto_digest = False
             self.status_message.emit(f"本地搜查完成：共命中 {rep.matched_rows} 筆，金額總計 {rep.amount_sum:,.2f}。")
             self.emit_count_summary(f"命中紀錄：{rep.matched_rows} / {rep.total_raw_rows} 筆")
 
@@ -828,3 +862,39 @@ class KeywordReportView(BaseModuleView):
             primary_file=res.digest_html_path,
             preview_file=res.digest_md_path,
         )
+
+    def _on_daily_schedule_changed(self, enabled: bool) -> None:
+        self.daily_time_edit.setEnabled(bool(enabled))
+        t_str = self.daily_time_edit.time().toString("HH:mm")
+        self._radar_settings.setValue("daily_enabled", bool(enabled))
+        self._radar_settings.setValue("daily_time", t_str)
+        if enabled:
+            if not self._daily_timer.isActive():
+                self._daily_timer.start()
+            self.status_message.emit(f"已開啟每日定時自動巡查（每日 {t_str} 自動掃描並產出《每日簡報》）。")
+        else:
+            self._daily_timer.stop()
+            self.status_message.emit("已關閉每日定時自動巡查。")
+
+    def _check_daily_schedule_tick(self, now_time: Optional[QTime] = None, today_str: Optional[str] = None) -> bool:
+        """Check whether the daily scheduled scan time has arrived; returns True if triggered."""
+        if not self.daily_schedule_check.isChecked():
+            return False
+        if self._mode != "web" or not self.online_check.isChecked():
+            return False
+        if self._active_worker and self._active_worker.isRunning():
+            return False
+        cur_t = now_time or QTime.currentTime()
+        sched_t = self.daily_time_edit.time()
+        day = today_str or date.today().isoformat()
+        if self._last_auto_scan_date == day:
+            return False
+        if cur_t.hour() == sched_t.hour() and cur_t.minute() == sched_t.minute():
+            if not self.keywords_edit.text().strip():
+                self.keywords_edit.setText("機電, 空調, 環保節能, 水質監測")
+            self._last_auto_scan_date = day
+            self._pending_auto_digest = True
+            self.status_message.emit(f"已達排程時間（{sched_t.toString('HH:mm')}），自動執行每日標書與新聞巡查…")
+            self.on_run_action()
+            return True
+        return False

@@ -17,10 +17,25 @@ from typing import Any, Callable, Dict, List, Optional
 from core.sanitize import is_safe_http_url
 
 PRESET_MONITOR_SITES: Dict[str, List[str]] = {
-    "澳門政府標書＋澳門日報（預設）": ["gov.mo", "macaodaily.com"],
+    "澳門 5 大官方招標與政策新聞（預設）": [
+        "dsop.gov.mo",
+        "iam.gov.mo",
+        "dsscu.gov.mo",
+        "bo.io.gov.mo",
+        "gcs.gov.mo",
+    ],
+    "澳門政府標書＋澳門日報": ["gov.mo", "macaodaily.com"],
     "港澳政府採購與公開標書": ["gov.mo", "gov.hk"],
     "澳門日報與產業媒體": ["macaodaily.com"],
     "全網公開來源（不限網域）": [],
+}
+
+MACAU_OFFICIAL_DEPARTMENTS: Dict[str, tuple[str, str]] = {
+    "dsop.gov.mo": ("公共建設局 (DSOP)", "公開標書"),
+    "iam.gov.mo": ("市政署 (IAM)", "公開標書"),
+    "dsscu.gov.mo": ("土地工務局 (DSSCU)", "公開標書"),
+    "bo.io.gov.mo": ("澳門特區公報 (BO)", "公開標書"),
+    "gcs.gov.mo": ("澳門新聞局 (GCS)", "新聞文章"),
 }
 
 BUSINESS_RELEVANCE_TERMS = [
@@ -54,12 +69,24 @@ class WebSearchItem:
 
 
 def enrich_search_item(item: WebSearchItem, keywords: List[str]) -> WebSearchItem:
-    """Classify tender/video/article, extract tender deadline, and score relevance to company business."""
+    """Classify tender/video/article, tag Macau official departments, extract deadline, and score relevance."""
+    url_host = (urllib.parse.urlparse(item.url or "").hostname or "").lower()
+    for dom, (dept_label, default_type) in MACAU_OFFICIAL_DEPARTMENTS.items():
+        if url_host == dom or url_host.endswith("." + dom):
+            item.source = dept_label
+            if default_type == "公開標書" and item.channel != "行業視頻":
+                item.item_type = "公開標書"
+            elif default_type == "新聞文章" and item.channel != "行業視頻":
+                item.item_type = "新聞文章"
+            break
+
     blob = f"{item.title} {item.snippet} {item.source} {item.url}"
     blob_l = blob.lower()
 
     if item.channel == "行業視頻" or "youtube.com" in blob_l or "youtu.be" in blob_l or "bilibili.com" in blob_l:
         item.item_type = "行業視頻"
+    elif "gcs.gov.mo" in url_host:
+        item.item_type = "新聞文章"
     elif item.channel == "公開標書" or any(
         k in blob for k in ("招標", "標書", "公開競投", "詢價", "採購公告", "承攬", "開標")
     ) or "gov.mo" in blob_l or "gov.hk" in blob_l:
@@ -252,15 +279,18 @@ class WebSearchAdapter:
         items: List[WebSearchItem] = []
         warnings: List[str] = []
 
-        # 1. Public tenders (government sites such as gov.mo / gov.hk)
+        # 1. Public tenders (government sites such as dsop/iam/dsscu/bo.io.gov.mo / gov.hk)
         if channel_filter in ("全部", "公開標書"):
-            gov_sites = [s for s in clean_sites if "gov" in s.lower()] or ["gov.mo", "gov.hk"]
-            site_clause = " OR ".join(f"site:{s}" for s in gov_sites[:4])
-            tender_q = f"({site_clause}) ({or_query}) (招標 OR 標書 OR 詢價 OR 公開競投 OR 採購)"
+            gov_sites = [
+                s for s in clean_sites
+                if "gov" in s.lower() and "gcs.gov.mo" not in s.lower()
+            ] or ["dsop.gov.mo", "iam.gov.mo", "dsscu.gov.mo", "bo.io.gov.mo"]
+            site_clause = " OR ".join(f"site:{s}" for s in gov_sites[:5])
+            tender_q = f"({site_clause}) ({or_query}) (招標 OR 標書 OR 詢價 OR 公開競投 OR 採購 OR 判給)"
             t_items, t_warn = self._fetch_with_failover(
                 tender_q,
                 clean_kws,
-                limit=max(5, max_results // 2),
+                limit=max(6, max_results // 2),
                 channel_label="公開標書",
                 prefer_bing_web=True,
             )
@@ -268,11 +298,14 @@ class WebSearchAdapter:
             if t_warn and not t_items:
                 warnings.append(f"公開標書來源連線異常（{t_warn}）")
 
-        # 2. News & Daily Newspapers (e.g. macaodaily.com + general news — merged to avoid 429 burst)
+        # 2. Policy News & Daily Newspapers (gcs.gov.mo, macaodaily.com + general news)
         if channel_filter in ("全部", "新聞動態"):
-            news_sites = [s for s in clean_sites if "gov" not in s.lower()]
+            news_sites = [
+                s for s in clean_sites
+                if ("gov" not in s.lower()) or ("gcs.gov.mo" in s.lower())
+            ]
             news_q = (
-                f"({' OR '.join(f'site:{s}' for s in news_sites[:3])}) ({or_query})"
+                f"({' OR '.join(f'site:{s}' for s in news_sites[:4])}) ({or_query})"
                 if news_sites
                 else or_query
             )
