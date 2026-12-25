@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPushButton,
     QSplitter,
@@ -35,6 +36,7 @@ from core.paths import get_exports_dir, get_test_data_dir
 from services.image_finder import DISCLAIMER_TEXT, INSPECTION_MODES, ImageFinderService, ImageMatchResult
 from ui.views.base_view import BaseModuleView
 from ui.widgets.common import (
+    CollapsibleSection,
     DropFileListWidget,
     FlowLayout,
     configure_accessible_table,
@@ -61,59 +63,73 @@ class ImageFinderView(BaseModuleView):
 
         root.addWidget(
             create_step_guide(
-                "操作步驟：1. 左側匯入現場照片、PDF 工程圖或 CAD (.dxf) 圖檔  →  "
-                "2. 選擇分析模式（特徵初篩／物業巡查／工程圖審查）並按藍色「開始批次分析」  →  3. 人工確認後匯出圖文巡查報告與內部整改表"
+                "1. 左側匯入照片 / PDF / CAD (.dxf)  →  2. 選模式並按「開始批次分析」  →  3. 覆核後匯出報告（AI 初篩供輔助，正式驗收請人工覆核）"
             )
         )
 
-        # Disclaimer banner (compact native info bar)
-        disclaimer = QLabel("溫馨提醒：AI 視覺與工程圖初篩輔助檢查與點位統計，正式驗收或整改派工前請點擊右側檢視大圖並由專業人員覆核。")
-        disclaimer.setObjectName("WarningBanner")
-        disclaimer.setWordWrap(True)
-        root.addWidget(disclaimer)
-
-        # Top target structure controls (responsive wrap for 14-16pt safety)
+        # Clean single-row top controls
         top = FlowLayout(h_spacing=8, v_spacing=6)
-        top.addWidget(QLabel("分析模式："))
+        top.addWidget(QLabel("模式："))
         self.mode_combo = QComboBox()
         for code, lbl in INSPECTION_MODES.items():
             self.mode_combo.addItem(lbl, code)
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         top.addWidget(self.mode_combo)
 
-        top.addWidget(QLabel("檢查重點／目標特徵："))
+        top.addWidget(QLabel("檢查重點："))
         self.desc_edit = QLineEdit()
-        self.desc_edit.setMinimumWidth(200)
-        self.desc_edit.setPlaceholderText("例如：右上角紅色圓形接頭、滲漏水／設備告警、空調與感測器點位…")
+        self.desc_edit.setMinimumWidth(210)
+        self.desc_edit.setPlaceholderText("例如：滲漏水、設備告警、空調與感測器點位…")
         top.addWidget(self.desc_edit)
 
-        top.addWidget(QLabel("參考圖（選填）："))
-        self.ref_path_edit = QLineEdit()
-        self.ref_path_edit.setMinimumWidth(130)
-        self.ref_path_edit.setMaximumWidth(185)
-        btn_ref = QPushButton("選取參考圖…")
-        btn_ref.clicked.connect(self._on_pick_ref)
         btn_run = QPushButton("開始批次分析")
         btn_run.setProperty("primary", True)
         btn_run.clicked.connect(self.on_run_action)
-        self.btn_export_report = QPushButton("匯出圖文報告 + 整改表")
-        self.btn_export_report.setProperty("teal", True)
+        top.addWidget(btn_run)
+
+        self.btn_export_report = QPushButton("匯出圖文報告")
         self.btn_export_report.setEnabled(False)
         self.btn_export_report.clicked.connect(self._on_export_inspection_report)
-        self.btn_export = QPushButton("匯出 CSV")
-        self.btn_export.setEnabled(False)
-        self.btn_export.clicked.connect(self.on_export_action)
+        top.addWidget(self.btn_export_report)
+
+        self.btn_more = QPushButton("⋯ 更多")
+        self.btn_more.setProperty("ghost", True)
+        more_menu = QMenu(self)
+        more_menu.addAction("選取參考圖…", self._on_pick_ref)
+        more_menu.addAction("前後圖檔差異比對…", self._on_open_diff_dialog)
+        more_menu.addSeparator()
+        more_menu.addAction("匯出 CSV 清單", self.on_export_action)
+        self.btn_more.setMenu(more_menu)
+        top.addWidget(self.btn_more)
+
+        self.btn_toggle_right = QPushButton("顯示預覽覆核")
+        self.btn_toggle_right.setCheckable(True)
+        self.btn_toggle_right.setChecked(False)
+        self.btn_toggle_right.setProperty("ghost", True)
+        self.btn_toggle_right.toggled.connect(self._toggle_right_pane)
+        top.addWidget(self.btn_toggle_right)
+        root.addLayout(top)
+
+        # Collapsible optional reference image & diff controls (keeps all attributes intact)
+        self.adv_section = CollapsibleSection("參考圖與前後比對選項", expanded=False)
+        adv_row = FlowLayout(h_spacing=8, v_spacing=6)
+        adv_row.addWidget(QLabel("參考圖（選填）："))
+        self.ref_path_edit = QLineEdit()
+        self.ref_path_edit.setMinimumWidth(180)
+        btn_ref = QPushButton("選取參考圖…")
+        btn_ref.clicked.connect(self._on_pick_ref)
         self.btn_diff_compare = QPushButton("前後圖檔差異比對…")
         self.btn_diff_compare.setToolTip("比對基準圖／舊版圖 vs 新版圖／現場照的點位數量、圖層、標註數值與視覺畫面差異")
         self.btn_diff_compare.clicked.connect(self._on_open_diff_dialog)
-
-        top.addWidget(self.ref_path_edit)
-        top.addWidget(btn_ref)
-        top.addWidget(btn_run)
-        top.addWidget(self.btn_diff_compare)
-        top.addWidget(self.btn_export_report)
-        top.addWidget(self.btn_export)
-        root.addLayout(top)
+        self.btn_export = QPushButton("匯出 CSV")
+        self.btn_export.setEnabled(False)
+        self.btn_export.clicked.connect(self.on_export_action)
+        adv_row.addWidget(self.ref_path_edit)
+        adv_row.addWidget(btn_ref)
+        adv_row.addWidget(self.btn_diff_compare)
+        adv_row.addWidget(self.btn_export)
+        self.adv_section.content_layout.addLayout(adv_row)
+        root.addWidget(self.adv_section)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
 
@@ -208,12 +224,20 @@ class ImageFinderView(BaseModuleView):
         review_btns.addWidget(self.btn_confirm_hit)
         review_btns.addWidget(self.btn_confirm_miss)
         r_lay.addLayout(review_btns)
-        self.splitter.addWidget(right)
+        self.right_pane = right
+        self.right_pane.setVisible(False)
+        self.splitter.addWidget(self.right_pane)
 
-        self.splitter.setSizes([225, 565, 335])
+        self.splitter.setSizes([240, 760, 335])
         for i in range(self.splitter.count()):
             self.splitter.widget(i).setMinimumWidth(140)
         root.addWidget(self.splitter, 1)
+
+    def _toggle_right_pane(self, show: bool) -> None:
+        self.right_pane.setVisible(show)
+        self.btn_toggle_right.setText("收合預覽覆核" if show else "顯示預覽覆核")
+        if show:
+            self.splitter.setSizes([225, 565, 335])
 
     def _apply_table_widths(self, font_pt: int) -> None:
         scale = max(1.0, font_pt / 11.0)

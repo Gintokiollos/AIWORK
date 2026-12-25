@@ -557,13 +557,18 @@ def build_stylesheet(dark: bool = False, font_pt: int = DEFAULT_FONT_PT) -> str:
     }}
 
     /* ---- Semantic Banners & Status Pills ---- */
-    QLabel#StepGuideLabel {{
+    QFrame#StepGuideBar {{
         background-color: {t['guide_bg']};
         border: 1px solid {t['guide_border']};
+        border-radius: 8px;
+    }}
+    QLabel#StepGuideLabel {{
+        background-color: transparent;
+        border: none;
         color: {t['guide_fg']};
-        border-radius: 10px;
-        padding: 9px 14px;
-        font-weight: 600;
+        padding: 2px 4px;
+        font-size: {max(9, font_pt - 1)}pt;
+        font-weight: 500;
     }}
     QLabel#WarningBanner {{
         background-color: {t['warn_bg']};

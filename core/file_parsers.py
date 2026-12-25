@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import csv
+import html
 import io
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -50,48 +52,210 @@ def read_text_with_fallback(path: Path) -> str:
 _read_text_with_fallback = read_text_with_fallback
 
 
-def _parse_legacy_doc(p: Path) -> ParsedDocument:
-    """Parse legacy Word .doc via LibreOffice conversion or safe binary Unicode text extraction."""
-    soffice = shutil.which("soffice") or shutil.which("libreoffice")
-    if soffice:
+def _find_soffice() -> Optional[str]:
+    """Locate LibreOffice soffice executable across PATH and common Windows install paths."""
+    found = shutil.which("soffice") or shutil.which("libreoffice")
+    if found:
+        return found
+    if sys.platform == "win32":
+        for cand in (
+            r"C:\Program Files\LibreOffice\program\soffice.exe",
+            r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
+        ):
+            if Path(cand).exists():
+                return cand
+    return None
+
+
+def convert_legacy_doc_to_docx(doc_path: Path | str, out_dir: Path | str) -> Optional[Path]:
+    """Convert legacy Word .doc to .docx using Word/WPS COM on Windows or LibreOffice.
+
+    Returns the converted .docx Path on success, or None if no Office/LibreOffice converter is available.
+    """
+    src = Path(doc_path).resolve()
+    dst_dir = Path(out_dir).resolve()
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    if not src.exists():
+        return None
+
+    target = dst_dir / f"{src.stem}.docx"
+
+    # 1. If a .docx (ZIP/OOXML) was simply renamed to .doc, copy directly
+    try:
+        if src.read_bytes()[:4] == b"PK\x03\x04":
+            shutil.copy2(src, target)
+            return target
+    except Exception:
+        pass
+
+    # 2. Windows: try Microsoft Word COM or WPS Office COM silently (no popup, read-only)
+    if sys.platform == "win32":
+        src_ps = str(src).replace("'", "''")
+        dst_ps = str(target).replace("'", "''")
+        ps_script = (
+            "$ErrorActionPreference='Stop';"
+            "$app=$null;$doc=$null;"
+            "foreach($prog in @('Word.Application','Kwps.Application','KWPS.Application')){"
+            "  try{$app=New-Object -ComObject $prog;break}catch{}"
+            "}"
+            "if(-not $app){exit 2}"
+            "try{"
+            "  $app.Visible=$false;"
+            "  try{$app.DisplayAlerts=0}catch{}"
+            f"  $doc=$app.Documents.Open('{src_ps}',$false,$true);"
+            f"  $doc.SaveAs2('{dst_ps}',12);"
+            "}finally{"
+            "  if($doc){try{$doc.Close($false)}catch{}}"
+            "  if($app){try{$app.Quit()}catch{}}"
+            "}"
+        )
         try:
-            with tempfile.TemporaryDirectory() as td:
-                subprocess.run(
-                    [soffice, "--headless", "--convert-to", "docx", "--outdir", td, str(p)],
-                    capture_output=True,
-                    timeout=30,
-                    check=True,
-                    **hidden_subprocess_kwargs(),
-                )
-                converted = Path(td) / f"{p.stem}.docx"
-                if converted.exists():
-                    parsed = parse_document(converted)
-                    return ParsedDocument(
-                        path=p,
-                        filename=p.name,
-                        extension=".doc",
-                        text=parsed.text,
-                        sections=parsed.sections,
-                        warning=parsed.warning,
-                    )
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
+                capture_output=True,
+                timeout=25,
+                **hidden_subprocess_kwargs(),
+            )
+            if res.returncode == 0 and target.exists() and target.stat().st_size > 0:
+                return target
         except Exception:
             pass
 
-    # Pure-Python safe fallback: extract readable CJK/ASCII text runs from Word 97-2003 UTF-16LE stream
-    raw = p.read_bytes()
-    chunks: List[str] = []
-    for m in re.finditer(rb"(?:[\x20-\x7e]\x00|[\x00-\xff][\x4e-\x9f]|[\x00-\xff]\x30|[\x00-\xff]\xff){4,}", raw):
+    # 3. Cross-platform fallback: LibreOffice headless conversion
+    soffice = _find_soffice()
+    if soffice:
         try:
-            seg = m.group(0).decode("utf-16le", errors="ignore").strip()
+            subprocess.run(
+                [soffice, "--headless", "--convert-to", "docx", "--outdir", str(dst_dir), str(src)],
+                capture_output=True,
+                timeout=30,
+                check=True,
+                **hidden_subprocess_kwargs(),
+            )
+            if target.exists() and target.stat().st_size > 0:
+                return target
+        except Exception:
+            pass
+
+    return None
+
+
+def _extract_rtf_text(raw: bytes) -> str:
+    """Decode RTF (.doc saved as RTF) text including Unicode \\uNNNN? and \\'XX hex escapes."""
+    text = raw.decode("latin-1", errors="ignore")
+    # Strip header groups like fonttbl, colortbl, stylesheet, info, pict
+    for grp in ("fonttbl", "colortbl", "stylesheet", "info", "pict", "header", "footer"):
+        text = re.sub(r"\{\\(?:\*\\)?" + grp + r"\b[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", "", text)
+
+    # Decode \uN? Unicode escapes
+    def _u_repl(m: re.Match) -> str:
+        code = int(m.group(1))
+        if code < 0:
+            code += 65536
+        try:
+            return chr(code)
+        except ValueError:
+            return ""
+
+    text = re.sub(r"\\u(-?\d+)\??", _u_repl, text)
+
+    # Decode consecutive \'xx hex sequences using Big5/GBK/CP1252
+    def _hex_repl(m: re.Match) -> str:
+        bs = bytes(int(h, 16) for h in re.findall(r"\\'([0-9a-fA-F]{2})", m.group(0)))
+        for enc in ("cp950", "gb18030", "cp1252"):
+            try:
+                return bs.decode(enc)
+            except UnicodeDecodeError:
+                continue
+        return bs.decode("utf-8", errors="ignore")
+
+    text = re.sub(r"(?:\\'[0-9a-fA-F]{2})+", _hex_repl, text)
+    text = re.sub(r"\\(?:par|line|row)\b\s*", "\n", text)
+    text = re.sub(r"\\(?:tab|cell)\b\s*", " | ", text)
+    text = re.sub(r"\\[a-zA-Z]+-?\d*\s?", "", text)
+    text = text.replace("{", "").replace("}", "")
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in text.splitlines()]
+    return "\n".join(ln for ln in lines if ln)
+
+
+def _extract_html_or_xml_text(raw: bytes) -> str:
+    """Extract readable text from HTML/MHTML or Word 2003 XML files saved with .doc extension."""
+    decoded = ""
+    for enc in ("utf-8-sig", "utf-8", "cp950", "gb18030", "latin-1"):
+        try:
+            decoded = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    decoded = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", decoded, flags=re.IGNORECASE | re.DOTALL)
+    decoded = re.sub(r"</(?:p|div|tr|li|h[1-6]|br|w:p)>", "\n", decoded, flags=re.IGNORECASE)
+    decoded = re.sub(r"</(?:td|th|w:tc)>", " | ", decoded, flags=re.IGNORECASE)
+    decoded = re.sub(r"<[^>]+>", "", decoded)
+    decoded = html.unescape(decoded)
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in decoded.splitlines()]
+    return "\n".join(ln for ln in lines if ln)
+
+
+def _parse_legacy_doc(p: Path) -> ParsedDocument:
+    """Parse legacy Word .doc via RTF/HTML/XML detection, Word/WPS/LibreOffice conversion, or pure-Python binary fallback."""
+    raw = p.read_bytes()
+    head = raw[:512].lstrip()
+
+    # 1. RTF saved as .doc
+    if head.startswith(b"{\\rtf"):
+        text = _extract_rtf_text(raw).strip()
+        if text:
+            lines = [ln for ln in text.splitlines() if ln.strip()]
+            sections = [(f"段落 {i}", ln) for i, ln in enumerate(lines[:300], start=1)]
+            return ParsedDocument(p, p.name, ".doc", text, sections)
+
+    # 2. HTML / MHTML / Word 2003 XML saved as .doc
+    head_low = head.lower()
+    if any(tok in head_low for tok in (b"<html", b"<!doctype html", b"<?xml", b"<w:worddocument", b"mime-version:")):
+        text = _extract_html_or_xml_text(raw).strip()
+        if text:
+            lines = [ln for ln in text.splitlines() if ln.strip()]
+            sections = [(f"段落 {i}", ln) for i, ln in enumerate(lines[:300], start=1)]
+            return ParsedDocument(p, p.name, ".doc", text, sections)
+
+    # 3. Full fidelity conversion via Word / WPS COM or LibreOffice -> .docx
+    with tempfile.TemporaryDirectory() as td:
+        converted = convert_legacy_doc_to_docx(p, Path(td))
+        if converted and converted.exists():
+            parsed = parse_document(converted)
+            return ParsedDocument(
+                path=p,
+                filename=p.name,
+                extension=".doc",
+                text=parsed.text,
+                sections=parsed.sections,
+                warning=parsed.warning,
+            )
+
+    # 4. Pure-Python safe fallback for OLE2 Word 97-2003 binary: extract UTF-16LE + 8-bit ASCII/CJK runs
+    noise_re = re.compile(
+        r"^(?:Root Entry|WordDocument|1Table|0Table|SummaryInformation|DocumentSummaryInformation|"
+        r"CompObj|Microsoft|Times New Roman|Calibri|Cambria|SimSun|PMingLiU|MingLiU|Arial|Normal|"
+        r"Heading|Default Paragraph Font|Table Normal|No List|HYPERLINK|PAGEREF|TOC)",
+        re.IGNORECASE,
+    )
+    chunks: List[str] = []
+    # UTF-16LE runs (covers CJK, fullwidth punctuation, ASCII in Unicode Word streams)
+    for m in re.finditer(rb"(?:[\x09\x0a\x0d\x20-\x7e]\x00|[\x00-\xff][\x30-\x9f]|[\x00-\xff]\xff){3,}", raw):
+        try:
+            seg = m.group(0).decode("utf-16le", errors="ignore")
         except Exception:
             continue
-        seg = re.sub(r"[\x00-\x1f]+", " ", seg).strip()
-        if len(seg) >= 3 and re.search(r"[\u4e00-\u9fff]|[A-Za-z0-9]{3,}", seg):
-            if not re.match(
-                r"^(?:Root Entry|WordDocument|1Table|0Table|SummaryInformation|DocumentSummaryInformation|CompObj|Microsoft|Times New Roman|Calibri|Cambria|SimSun|PMingLiU|Normal|Heading)",
-                seg,
-                re.IGNORECASE,
-            ):
+        for sub in re.split(r"[\r\n\x07\x0b\x0c]+", seg):
+            sub = re.sub(r"[\x00-\x1f]+", " ", sub).strip()
+            if len(sub) >= 2 and re.search(r"[\u4e00-\u9fff]|[A-Za-z0-9]{2,}", sub) and not noise_re.match(sub):
+                chunks.append(sub)
+
+    # Also scan 8-bit printable ASCII runs (for English/numeric-only Word 97-2003 compressed streams)
+    if len(chunks) < 3:
+        for m in re.finditer(rb"[\x20-\x7e]{6,}", raw):
+            seg = m.group(0).decode("latin-1", errors="ignore").strip()
+            if re.search(r"[A-Za-z]{3,}", seg) and not noise_re.match(seg):
                 chunks.append(seg)
 
     seen = set()
@@ -103,14 +267,14 @@ def _parse_legacy_doc(p: Path) -> ParsedDocument:
 
     text = "\n".join(lines).strip()
     if text:
-        sections = [(f"段落 {i}", ln) for i, ln in enumerate(lines[:200], start=1)]
+        sections = [(f"段落 {i}", ln) for i, ln in enumerate(lines[:300], start=1)]
         return ParsedDocument(
             p,
             p.name,
             ".doc",
             text,
             sections,
-            warning="舊版 .doc 採用純文字擷取模式（建議另存為 .docx 以獲得完整表格與排版解析）",
+            warning="舊版 .doc 採用純文字擷取模式（若本機已安裝 Microsoft Word / WPS / LibreOffice 將自動啟用完整表格解析）",
         )
     return ParsedDocument(
         p,
@@ -118,7 +282,7 @@ def _parse_legacy_doc(p: Path) -> ParsedDocument:
         ".doc",
         "",
         [],
-        warning="舊版 .doc 無法擷取文字，請用 Word 另存為 .docx 格式後重試",
+        warning="舊版 .doc 無法擷取文字，請確認本機已安裝 Word / WPS / LibreOffice，或另存為 .docx 格式後重試",
     )
 
 

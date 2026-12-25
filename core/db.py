@@ -128,6 +128,68 @@ class WorkbenchDB:
                     output_path TEXT DEFAULT '',
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS hr_employees (
+                    emp_id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    department TEXT DEFAULT '工程部',
+                    position TEXT DEFAULT '',
+                    employment_type TEXT DEFAULT '全職',
+                    base_salary REAL DEFAULT 0,
+                    currency TEXT DEFAULT 'MOP',
+                    hire_date TEXT DEFAULT '',
+                    phone TEXT DEFAULT '',
+                    status TEXT DEFAULT '在職',
+                    safety_card_expiry TEXT DEFAULT '',
+                    blue_card_expiry TEXT DEFAULT '',
+                    special_cert_name TEXT DEFAULT '',
+                    special_cert_expiry TEXT DEFAULT '',
+                    notes TEXT DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS hr_leaves (
+                    leave_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    emp_id TEXT NOT NULL,
+                    emp_name TEXT NOT NULL,
+                    leave_type TEXT NOT NULL,
+                    start_date TEXT NOT NULL,
+                    end_date TEXT NOT NULL,
+                    days REAL DEFAULT 1.0,
+                    reason TEXT DEFAULT '',
+                    status TEXT DEFAULT '待審批',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS hr_candidates (
+                    cand_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    job_title TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    source_file TEXT DEFAULT '',
+                    score REAL DEFAULT 0,
+                    highlights TEXT DEFAULT '',
+                    risks TEXT DEFAULT '',
+                    status TEXT DEFAULT '待篩選',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS field_dispatches (
+                    task_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    task_date TEXT NOT NULL,
+                    time_slot TEXT DEFAULT '09:00-12:00',
+                    site_name TEXT NOT NULL,
+                    site_address TEXT DEFAULT '',
+                    service_item TEXT DEFAULT '日常清潔',
+                    assignee_name TEXT NOT NULL,
+                    status TEXT DEFAULT '待出發',
+                    checkin_time TEXT DEFAULT '',
+                    checkin_photo TEXT DEFAULT '',
+                    checkout_time TEXT DEFAULT '',
+                    checkout_photo TEXT DEFAULT '',
+                    gps_note TEXT DEFAULT '',
+                    supervisor_note TEXT DEFAULT '',
+                    sync_state TEXT DEFAULT '本機儲存',
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             # Safe schema migration for existing DBs missing newer columns
@@ -433,3 +495,218 @@ class WorkbenchDB:
                 "SELECT * FROM task_logs ORDER BY id DESC LIMIT ?", (limit,)
             ).fetchall()
             return [dict(r) for r in rows]
+
+    # ---- HR: Employees, Leaves, Candidates ----
+    def upsert_hr_employee(self, emp: Dict[str, Any]) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO hr_employees (
+                    emp_id, name, department, position, employment_type,
+                    base_salary, currency, hire_date, phone, status,
+                    safety_card_expiry, blue_card_expiry,
+                    special_cert_name, special_cert_expiry, notes
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(emp_id) DO UPDATE SET
+                    name=excluded.name,
+                    department=excluded.department,
+                    position=excluded.position,
+                    employment_type=excluded.employment_type,
+                    base_salary=excluded.base_salary,
+                    currency=excluded.currency,
+                    hire_date=excluded.hire_date,
+                    phone=excluded.phone,
+                    status=excluded.status,
+                    safety_card_expiry=excluded.safety_card_expiry,
+                    blue_card_expiry=excluded.blue_card_expiry,
+                    special_cert_name=excluded.special_cert_name,
+                    special_cert_expiry=excluded.special_cert_expiry,
+                    notes=excluded.notes
+                """,
+                (
+                    str(emp["emp_id"]).strip(),
+                    str(emp["name"]).strip(),
+                    str(emp.get("department", "工程部")).strip() or "工程部",
+                    str(emp.get("position", "")).strip(),
+                    str(emp.get("employment_type", "全職")).strip() or "全職",
+                    safe_float(emp.get("base_salary", 0.0), default=0.0, min_val=0.0),
+                    str(emp.get("currency", "MOP")).strip() or "MOP",
+                    str(emp.get("hire_date", "")).strip(),
+                    str(emp.get("phone", "")).strip(),
+                    str(emp.get("status", "在職")).strip() or "在職",
+                    str(emp.get("safety_card_expiry", "")).strip(),
+                    str(emp.get("blue_card_expiry", "")).strip(),
+                    str(emp.get("special_cert_name", "")).strip(),
+                    str(emp.get("special_cert_expiry", "")).strip(),
+                    str(emp.get("notes", "")).strip(),
+                ),
+            )
+
+    def list_hr_employees(self) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM hr_employees ORDER BY status ASC, emp_id ASC"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def delete_hr_employee(self, emp_id: str) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM hr_employees WHERE emp_id = ?", (emp_id,))
+
+    def add_hr_leave(self, leave: Dict[str, Any]) -> int:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO hr_leaves (
+                    emp_id, emp_name, leave_type, start_date, end_date,
+                    days, reason, status, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(leave["emp_id"]).strip(),
+                    str(leave["emp_name"]).strip(),
+                    str(leave.get("leave_type", "年假")).strip() or "年假",
+                    str(leave["start_date"]).strip(),
+                    str(leave["end_date"]).strip(),
+                    safe_float(leave.get("days", 1.0), default=1.0, min_val=0.5),
+                    str(leave.get("reason", "")).strip(),
+                    str(leave.get("status", "待審批")).strip() or "待審批",
+                    now,
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def list_hr_leaves(self, limit: int = 200) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM hr_leaves ORDER BY leave_id DESC LIMIT ?", (limit,)
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def update_hr_leave_status(self, leave_id: int, status: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE hr_leaves SET status = ? WHERE leave_id = ?",
+                (status, leave_id),
+            )
+
+    def add_hr_candidate(self, cand: Dict[str, Any]) -> int:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO hr_candidates (
+                    job_title, name, source_file, score, highlights, risks, status, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(cand.get("job_title", "")).strip(),
+                    str(cand.get("name", "")).strip(),
+                    str(cand.get("source_file", "")).strip(),
+                    safe_float(cand.get("score", 0.0), default=0.0, min_val=0.0, max_val=100.0),
+                    str(cand.get("highlights", "")).strip(),
+                    str(cand.get("risks", "")).strip(),
+                    str(cand.get("status", "待篩選")).strip() or "待篩選",
+                    now,
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def list_hr_candidates(self, limit: int = 100) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM hr_candidates ORDER BY score DESC, cand_id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def update_hr_candidate_status(self, cand_id: int, status: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE hr_candidates SET status = ? WHERE cand_id = ?",
+                (status, cand_id),
+            )
+
+    def count_hr_alerts(self, within_days: int = 30) -> tuple[int, int]:
+        """Return (expiring_or_expired_certs_count, pending_leaves_count)."""
+        today = datetime.now().date()
+        expiring_certs = 0
+        for emp in self.list_hr_employees():
+            if emp.get("status") == "離職":
+                continue
+            for field in ("safety_card_expiry", "blue_card_expiry", "special_cert_expiry"):
+                raw = str(emp.get(field) or "").strip()
+                if not raw:
+                    continue
+                try:
+                    dt = datetime.strptime(raw[:10], "%Y-%m-%d").date()
+                    if (dt - today).days <= within_days:
+                        expiring_certs += 1
+                except ValueError:
+                    pass
+        pending_leaves = sum(1 for lv in self.list_hr_leaves(300) if lv.get("status") == "待審批")
+        return expiring_certs, pending_leaves
+
+    # ---- Field Dispatch & Photo Check-in ----
+    def add_field_dispatch(self, task: Dict[str, Any]) -> int:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO field_dispatches (
+                    task_date, time_slot, site_name, site_address, service_item,
+                    assignee_name, status, checkin_time, checkin_photo,
+                    checkout_time, checkout_photo, gps_note, supervisor_note,
+                    sync_state, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(task.get("task_date", "")).strip(),
+                    str(task.get("time_slot", "09:00-12:00")).strip() or "09:00-12:00",
+                    str(task.get("site_name", "")).strip(),
+                    str(task.get("site_address", "")).strip(),
+                    str(task.get("service_item", "日常清潔")).strip() or "日常清潔",
+                    str(task.get("assignee_name", "")).strip(),
+                    str(task.get("status", "待出發")).strip() or "待出發",
+                    str(task.get("checkin_time", "")).strip(),
+                    str(task.get("checkin_photo", "")).strip(),
+                    str(task.get("checkout_time", "")).strip(),
+                    str(task.get("checkout_photo", "")).strip(),
+                    str(task.get("gps_note", "")).strip(),
+                    str(task.get("supervisor_note", "")).strip(),
+                    str(task.get("sync_state", "本機儲存")).strip() or "本機儲存",
+                    now,
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def list_field_dispatches(self, limit: int = 200) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM field_dispatches ORDER BY task_date DESC, task_id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def update_field_dispatch(self, task_id: int, updates: Dict[str, Any]) -> None:
+        allowed = {
+            "task_date", "time_slot", "site_name", "site_address", "service_item",
+            "assignee_name", "status", "checkin_time", "checkin_photo",
+            "checkout_time", "checkout_photo", "gps_note", "supervisor_note", "sync_state",
+        }
+        pairs = [(k, v) for k, v in updates.items() if k in allowed]
+        if not pairs:
+            return
+        set_sql = ", ".join(f"{k} = ?" for k, _ in pairs)
+        vals = [v for _, v in pairs] + [task_id]
+        with self.connect() as conn:
+            conn.execute(f"UPDATE field_dispatches SET {set_sql} WHERE task_id = ?", vals)
+
+    def delete_field_dispatch(self, task_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM field_dispatches WHERE task_id = ?", (task_id,))

@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -39,6 +40,7 @@ from core.sanitize import safe_float
 from services.quote_generator import QuoteDraft, QuoteGeneratorService
 from ui.views.base_view import BaseModuleView
 from ui.widgets.common import (
+    CollapsibleSection,
     FlowLayout,
     configure_accessible_table,
     create_step_guide,
@@ -69,82 +71,87 @@ class QuoteGeneratorView(BaseModuleView):
 
         root.addWidget(
             create_step_guide(
-                "操作步驟：1. 匯入自有價目表（CSV / Excel / Word）並可指定公司參考報價單範本（.docx / .xlsx）  →  "
-                "2. 左側貼上客戶需求並按「解析需求並計算報價」  →  3. 依參考範本匯出報價單或一鍵產出客戶方案書"
+                "1. 貼上客戶詢價並按「解析需求並計算報價」  →  2. 核對明細與折扣  →  3. 依範本匯出報價單（範本與價目表見「⋯ 更多」）"
             )
         )
 
-        # Reference Quotation Template Bar (user supplies their own .docx / .xlsx quotation format)
-        tpl_bar = FlowLayout(h_spacing=8, v_spacing=6)
-        tpl_bar.addWidget(QLabel("參考報價單範本："))
-        self.template_path_edit = QLineEdit(self.service.config.quote_template_path)
-        self.template_path_edit.setMinimumWidth(240)
-        self.template_path_edit.setPlaceholderText("未指定（使用通用標準格式）；可選任意公司既有 .docx / .xlsx 報價單自動填入")
-        self.template_path_edit.setReadOnly(True)
-        btn_pick_tpl = QPushButton("選擇參考範本…")
-        btn_pick_tpl.setToolTip("選擇貴司既有的 Word (.docx) 或 Excel (.xlsx) 報價單，系統會保留原版面並自動填入新報價明細")
-        btn_pick_tpl.clicked.connect(self._on_pick_quote_template)
-        btn_clear_tpl = QPushButton("恢復通用格式")
-        btn_clear_tpl.clicked.connect(self._on_clear_quote_template)
-        btn_dl_tpl = QPushButton("下載空白價目表 (CSV)")
-        btn_dl_tpl.setToolTip("下載通用 CSV 價目表範本，填入自有產品即可匯入")
-        btn_dl_tpl.clicked.connect(self._on_export_blank_pricelist)
-        tpl_bar.addWidget(self.template_path_edit)
-        tpl_bar.addWidget(btn_pick_tpl)
-        tpl_bar.addWidget(btn_clear_tpl)
-        tpl_bar.addWidget(btn_dl_tpl)
-        root.addLayout(tpl_bar)
-
-        # Top customer & project bar (responsive FlowLayout for 14-16pt safety)
+        # Compact single-row customer & action bar
         top = FlowLayout(h_spacing=8, v_spacing=6)
-        top.addWidget(QLabel("客戶名稱："))
+        top.addWidget(QLabel("客戶："))
         self.customer_edit = QLineEdit()
-        self.customer_edit.setMinimumWidth(155)
+        self.customer_edit.setMinimumWidth(145)
         self.customer_edit.setPlaceholderText("輸入客戶公司名稱")
         self.customer_edit.editingFinished.connect(self._sync_draft_metadata)
         top.addWidget(self.customer_edit)
 
-        top.addWidget(QLabel("專案名稱："))
+        top.addWidget(QLabel("專案："))
         self.project_edit = QLineEdit()
-        self.project_edit.setMinimumWidth(175)
+        self.project_edit.setMinimumWidth(165)
         self.project_edit.setPlaceholderText("例如：大樓系統建置報價")
         self.project_edit.editingFinished.connect(self._sync_draft_metadata)
         top.addWidget(self.project_edit)
 
-        top.addWidget(QLabel("有效天數："))
+        self.btn_export_docx = QPushButton("依範本匯出報價單")
+        self.btn_export_docx.setToolTip("若已指定參考範本（.docx / .xlsx），將保留原版面自動填入；未指定則產出標準 Word 報價單")
+        self.btn_export_docx.setEnabled(False)
+        self.btn_export_docx.clicked.connect(self._on_export_docx)
+        top.addWidget(self.btn_export_docx)
+
+        self.btn_more = QPushButton("⋯ 更多")
+        self.btn_more.setProperty("ghost", True)
+        more_menu = QMenu(self)
+        more_menu.addAction("匯入價目表 (CSV/Excel/Word)…", self.on_import_action)
+        more_menu.addAction("選擇參考報價單範本…", self._on_pick_quote_template)
+        more_menu.addAction("恢復通用報價單格式", self._on_clear_quote_template)
+        more_menu.addAction("下載空白價目表 (CSV)", self._on_export_blank_pricelist)
+        more_menu.addSeparator()
+        more_menu.addAction("查看歷史報價…", self._on_show_history)
+        more_menu.addAction("匯出 Excel + 網頁報價單", self.on_export_action)
+        more_menu.addAction("一鍵產出客戶方案書", self._on_generate_proposal)
+        self.btn_more.setMenu(more_menu)
+        top.addWidget(self.btn_more)
+
+        self.btn_toggle_right = QPushButton("顯示金額彙總")
+        self.btn_toggle_right.setCheckable(True)
+        self.btn_toggle_right.setChecked(False)
+        self.btn_toggle_right.setProperty("ghost", True)
+        self.btn_toggle_right.toggled.connect(self._toggle_right_pane)
+        top.addWidget(self.btn_toggle_right)
+        root.addLayout(top)
+
+        # Collapsible template & pricing options (hidden by default)
+        self.tpl_section = CollapsibleSection("範本與匯率設定", expanded=False)
+        tpl_row = FlowLayout(h_spacing=8, v_spacing=6)
+        tpl_row.addWidget(QLabel("參考範本："))
+        self.template_path_edit = QLineEdit(self.service.config.quote_template_path)
+        self.template_path_edit.setMinimumWidth(220)
+        self.template_path_edit.setPlaceholderText("未指定（使用通用標準格式）")
+        self.template_path_edit.setReadOnly(True)
+        tpl_row.addWidget(self.template_path_edit)
+
+        tpl_row.addWidget(QLabel("有效天數："))
         self.valid_days_spin = QSpinBox()
         self.valid_days_spin.setRange(1, 180)
         self.valid_days_spin.setValue(15)
         self.valid_days_spin.valueChanged.connect(lambda _: self._sync_draft_metadata())
-        top.addWidget(self.valid_days_spin)
+        tpl_row.addWidget(self.valid_days_spin)
 
         self.fx_check = QCheckBox("自動匯率換算")
         self.fx_check.setToolTip("當價目表品項幣別（如 MOP/USD）與報價幣別不同時，自動依確定性匯率換算")
         self.fx_check.setChecked(True)
         self.fx_check.toggled.connect(lambda _: self._recalculate() if self.raw_items else None)
-        top.addWidget(self.fx_check)
+        tpl_row.addWidget(self.fx_check)
 
-        btn_import_csv = QPushButton("匯入價目表 (CSV/Excel/Word)…")
-        btn_import_csv.clicked.connect(self.on_import_action)
-        btn_history = QPushButton("歷史報價…")
-        btn_history.clicked.connect(self._on_show_history)
         self.btn_export = QPushButton("匯出 Excel + 網頁")
         self.btn_export.setEnabled(False)
         self.btn_export.clicked.connect(self.on_export_action)
-        self.btn_export_docx = QPushButton("依範本匯出報價單")
-        self.btn_export_docx.setToolTip("若已指定參考範本（.docx / .xlsx），將保留原版面自動填入；未指定則產出標準 Word 報價單")
-        self.btn_export_docx.setEnabled(False)
-        self.btn_export_docx.clicked.connect(self._on_export_docx)
         self.btn_proposal = QPushButton("一鍵產出客戶方案書")
-        self.btn_proposal.setProperty("teal", True)
         self.btn_proposal.setEnabled(False)
         self.btn_proposal.clicked.connect(self._on_generate_proposal)
-        top.addWidget(btn_import_csv)
-        top.addWidget(btn_history)
-        top.addWidget(self.btn_export)
-        top.addWidget(self.btn_export_docx)
-        top.addWidget(self.btn_proposal)
-        root.addLayout(top)
+        tpl_row.addWidget(self.btn_export)
+        tpl_row.addWidget(self.btn_proposal)
+        self.tpl_section.content_layout.addLayout(tpl_row)
+        root.addWidget(self.tpl_section)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
 
@@ -242,13 +249,21 @@ class QuoteGeneratorView(BaseModuleView):
         r_form.addRow("營業稅額：", self.lbl_tax)
         r_form.addRow("應付總金額（含稅）：", self.lbl_grand)
         r_form.addRow("審核提醒：", self.warn_box)
-        self.splitter.addWidget(right)
+        self.right_pane = right
+        self.right_pane.setVisible(False)
+        self.splitter.addWidget(self.right_pane)
 
-        self.splitter.setSizes([255, 675, 310])
+        self.splitter.setSizes([285, 760, 310])
         for i in range(self.splitter.count()):
             self.splitter.widget(i).setMinimumWidth(150)
         root.addWidget(self.splitter, 1)
         self.refresh_catalog()
+
+    def _toggle_right_pane(self, show: bool) -> None:
+        self.right_pane.setVisible(show)
+        self.btn_toggle_right.setText("收合金額彙總" if show else "顯示金額彙總")
+        if show:
+            self.splitter.setSizes([255, 620, 310])
 
     def _apply_table_widths(self, font_pt: int) -> None:
         scale = max(1.0, font_pt / 11.0)
@@ -297,7 +312,7 @@ class QuoteGeneratorView(BaseModuleView):
             self,
             "選擇公司參考報價單範本（Word 或 Excel）",
             "",
-            "報價單範本 (*.docx *.xlsx);;Word 報價單 (*.docx);;Excel 報價單 (*.xlsx)",
+            "報價單範本 (*.docx *.doc *.xlsx);;Word 報價單 (*.docx *.doc);;Excel 報價單 (*.xlsx)",
         )
         if not path:
             return
@@ -336,13 +351,13 @@ class QuoteGeneratorView(BaseModuleView):
             self,
             "匯入產品價目表（CSV / Excel / Word 參考報價單）",
             "",
-            "支援格式 (*.csv *.xlsx *.docx);;CSV 檔案 (*.csv);;Excel 價目表 (*.xlsx);;Word 報價單 (*.docx)",
+            "支援格式 (*.csv *.xlsx *.docx *.doc);;CSV 檔案 (*.csv);;Excel 價目表 (*.xlsx);;Word 報價單 (*.docx *.doc)",
         )
         if not file_path:
             return
         try:
             low = file_path.lower()
-            if low.endswith(".docx"):
+            if low.endswith((".docx", ".doc")):
                 cnt = self._import_docx_with_preview(file_path)
                 if cnt < 0:
                     return

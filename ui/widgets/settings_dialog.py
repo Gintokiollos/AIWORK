@@ -24,8 +24,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.config import AppConfig
+from core.config import ALL_TOGGLEABLE_MODULES, AppConfig, INDUSTRY_PROFILES
 from core.llm_adapter import LLMAdapter, PRESET_MODEL_CATALOG, categorize_model_ids
+from core.remote_sync import RemoteSyncClient
 from ui.workers import TaskWorker
 
 # Keep detached slow probe threads alive until their finished signal fires
@@ -107,6 +108,36 @@ class SettingsDialog(QDialog):
         comp_form.addRow("報價單預設稅率：", self.tax_spin)
         comp_form.addRow("外網搜尋權限：", self.web_search_check)
         gen_lay.addWidget(comp_group)
+
+        # Industry template & module visibility controls
+        tpl_group = QGroupBox("行業功能模版（快速隱藏不需要的模組）")
+        tpl_lay = QVBoxLayout(tpl_group)
+        p_row = QHBoxLayout()
+        p_row.addWidget(QLabel("套用行業模版："))
+        self.profile_combo = QComboBox()
+        for key, (label, _mods) in INDUSTRY_PROFILES.items():
+            self.profile_combo.addItem(label, key)
+        p_idx = self.profile_combo.findData(config.industry_profile)
+        self.profile_combo.setCurrentIndex(p_idx if p_idx >= 0 else 0)
+        self.profile_combo.currentIndexChanged.connect(self._on_profile_changed)
+        p_row.addWidget(self.profile_combo, 1)
+        tpl_lay.addLayout(p_row)
+
+        mod_grid = QHBoxLayout()
+        col_left = QVBoxLayout()
+        col_right = QVBoxLayout()
+        self.module_checks: dict[str, QCheckBox] = {}
+        active_keys = config.get_enabled_module_keys()
+        for idx_m, (m_key, m_label) in enumerate(ALL_TOGGLEABLE_MODULES):
+            cb = QCheckBox(m_label)
+            cb.setChecked(m_key in active_keys)
+            cb.toggled.connect(self._on_module_check_toggled)
+            self.module_checks[m_key] = cb
+            (col_left if idx_m % 2 == 0 else col_right).addWidget(cb)
+        mod_grid.addLayout(col_left, 1)
+        mod_grid.addLayout(col_right, 1)
+        tpl_lay.addLayout(mod_grid)
+        gen_lay.addWidget(tpl_group)
 
         tip_lbl = QLabel(
             "說明：\n"
@@ -214,6 +245,22 @@ class SettingsDialog(QDialog):
         self.models_status_lbl.setWordWrap(True)
         self.models_status_lbl.setObjectName("StepGuideLabel")
         it_lay.addWidget(self.models_status_lbl)
+
+        # Reserved Remote Server / Domain Sync API settings for field dispatch & mobile check-in
+        sync_group = QGroupBox("外勤派班／員工手機打卡同步伺服器（選填預留接口）")
+        sync_form = QFormLayout(sync_group)
+        self.sync_url_edit = QLineEdit(config.sync_server_url)
+        self.sync_url_edit.setPlaceholderText("留空＝本機單機模式；日後填入如 https://api.your-domain.com")
+        self.sync_token_edit = QLineEdit(config.sync_api_token)
+        self.sync_token_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.sync_token_edit.setPlaceholderText("遠端同步 API Bearer Token（將以 DPAPI 加密儲存）")
+        btn_test_sync = QPushButton("測試同步伺服器連線")
+        btn_test_sync.clicked.connect(self._on_test_sync_server)
+        sync_form.addRow("伺服器網址：", self.sync_url_edit)
+        sync_form.addRow("同步 Token：", self.sync_token_edit)
+        sync_form.addRow("", btn_test_sync)
+        it_lay.addWidget(sync_group)
+
         tabs.addTab(_wrap_scroll(it_tab), "進階／資訊人員連線設定")
 
         layout.addWidget(tabs, 1)
@@ -314,8 +361,38 @@ class SettingsDialog(QDialog):
         cfg.default_currency = str(self.currency_combo.currentData() or "HKD")
         cfg.default_tax_rate = round(float(self.tax_spin.value()) / 100.0, 4)
         cfg.enable_web_search = self.web_search_check.isChecked()
+        cfg.industry_profile = str(self.profile_combo.currentData() or "full")
+        cfg.enabled_modules = ",".join(
+            k for k, cb in self.module_checks.items() if cb.isChecked()
+        )
+        cfg.sync_server_url = self.sync_url_edit.text().strip()
+        cfg.sync_api_token = self.sync_token_edit.text().strip()
         cfg.update_repo = self.update_repo_edit.text().strip() or cfg.update_repo
         cfg.update_github_token = self.update_token_edit.text().strip()
+
+    def _on_profile_changed(self, _idx: int) -> None:
+        key = str(self.profile_combo.currentData() or "full")
+        if key == "custom":
+            return
+        _, preset_keys = INDUSTRY_PROFILES.get(key, INDUSTRY_PROFILES["full"])
+        preset_set = set(preset_keys)
+        for m_key, cb in self.module_checks.items():
+            cb.blockSignals(True)
+            cb.setChecked(m_key in preset_set)
+            cb.blockSignals(False)
+
+    def _on_module_check_toggled(self, _checked: bool) -> None:
+        custom_idx = self.profile_combo.findData("custom")
+        if custom_idx >= 0 and self.profile_combo.currentIndex() != custom_idx:
+            self.profile_combo.blockSignals(True)
+            self.profile_combo.setCurrentIndex(custom_idx)
+            self.profile_combo.blockSignals(False)
+
+    def _on_test_sync_server(self) -> None:
+        probe = AppConfig()
+        self._apply_to_config(probe)
+        res = RemoteSyncClient(probe).health_check()
+        QMessageBox.information(self, "同步伺服器連線狀態", res.message)
 
     def _fetch_models_worker_fn(self, probe: AppConfig) -> tuple[bool, str, dict[str, list[str]]]:
         adapter = LLMAdapter(probe)

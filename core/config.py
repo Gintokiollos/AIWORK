@@ -18,7 +18,47 @@ SECRET_ENV_KEYS = (
     "EMBEDDING_API_KEY",
     "VIDEO_API_KEY",
     "UPDATE_GITHUB_TOKEN",
+    "SYNC_API_TOKEN",
 )
+
+ALL_TOGGLEABLE_MODULES: list[tuple[str, str]] = [
+    ("quote", "報價方案"),
+    ("report", "標書情報"),
+    ("video", "腳本剪輯"),
+    ("image", "工程巡查"),
+    ("dispatch", "外勤派班打卡"),
+    ("hr", "人力資源"),
+    ("doc", "文檔歸檔"),
+    ("kb", "企業知識庫"),
+    ("log", "工作紀錄"),
+]
+
+INDUSTRY_PROFILES: dict[str, tuple[str, list[str]]] = {
+    "full": (
+        "全功能標準版（顯示全部模組）",
+        ["quote", "report", "video", "image", "dispatch", "hr", "doc", "kb", "log"],
+    ),
+    "engineering": (
+        "工程／機電公司模版（招標＋報價＋巡查＋人事）",
+        ["quote", "report", "image", "hr", "doc", "kb", "log"],
+    ),
+    "cleaning": (
+        "清潔／外判服務公司模版（派班打卡＋報價＋人事）",
+        ["dispatch", "quote", "hr", "doc", "kb", "log"],
+    ),
+    "property": (
+        "物業設施管理模版（派班打卡＋巡查＋報價＋人事）",
+        ["dispatch", "image", "quote", "hr", "doc", "kb", "log"],
+    ),
+    "general": (
+        "一般商務行政模版（報價＋人事＋文檔＋知識庫）",
+        ["quote", "hr", "doc", "kb", "log"],
+    ),
+    "custom": (
+        "自訂啟用模組（手動勾選）",
+        ["quote", "report", "video", "image", "dispatch", "hr", "doc", "kb", "log"],
+    ),
+}
 
 
 @dataclass
@@ -48,7 +88,21 @@ class AppConfig:
     update_repo: str = DEFAULT_UPDATE_REPO
     update_github_token: str = ""
     auto_check_updates: bool = True
+    industry_profile: str = "full"
+    enabled_modules: str = ""  # comma-separated module keys for custom profile
+    sync_server_url: str = ""  # reserved external Server / domain URL for mobile field sync
+    sync_api_token: str = ""   # reserved Bearer token for remote sync server (DPAPI encrypted)
     extra: Dict[str, str] = field(default_factory=dict)
+
+    def get_enabled_module_keys(self) -> set[str]:
+        """Return active module keys based on selected industry template (always includes 'home')."""
+        profile = (self.industry_profile or "full").strip().lower()
+        if profile == "custom" and self.enabled_modules.strip():
+            keys = {k.strip().lower() for k in self.enabled_modules.split(",") if k.strip()}
+            keys.add("home")
+            return keys
+        _, preset_keys = INDUSTRY_PROFILES.get(profile, INDUSTRY_PROFILES["full"])
+        return {"home", *preset_keys}
 
     @property
     def is_live_llm(self) -> bool:
@@ -161,6 +215,10 @@ class AppConfig:
             update_repo=get("UPDATE_REPO", DEFAULT_UPDATE_REPO),
             update_github_token=get("UPDATE_GITHUB_TOKEN", ""),
             auto_check_updates=get("AUTO_CHECK_UPDATES", "true").strip().lower() not in ("0", "false", "no", "off"),
+            industry_profile=get("INDUSTRY_PROFILE", "full").strip().lower() or "full",
+            enabled_modules=get("ENABLED_MODULES", ""),
+            sync_server_url=get("SYNC_SERVER_URL", ""),
+            sync_api_token=get("SYNC_API_TOKEN", ""),
         )
         # Auto-migrate any plaintext API keys in the default runtime .env to DPAPI encrypted storage
         if (
@@ -215,6 +273,10 @@ class AppConfig:
             "UPDATE_REPO": str(self.update_repo or DEFAULT_UPDATE_REPO).replace("\r", "").replace("\n", "").strip(),
             "UPDATE_GITHUB_TOKEN": str(self.update_github_token or "").replace("\r", "").replace("\n", "").strip(),
             "AUTO_CHECK_UPDATES": "true" if self.auto_check_updates else "false",
+            "INDUSTRY_PROFILE": str(self.industry_profile or "full").replace("\r", "").replace("\n", "").strip(),
+            "ENABLED_MODULES": str(self.enabled_modules or "").replace("\r", "").replace("\n", "").strip(),
+            "SYNC_SERVER_URL": str(self.sync_server_url or "").replace("\r", "").replace("\n", "").strip(),
+            "SYNC_API_TOKEN": str(self.sync_api_token or "").replace("\r", "").replace("\n", "").strip(),
         }
         lines = ["# 本機環境設定檔（由桌面工作台自動儲存，金鑰已以系統級 DPAPI 加密保護）"]
         for k, v in env_updates.items():

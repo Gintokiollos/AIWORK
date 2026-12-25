@@ -12,15 +12,19 @@ from PySide6.QtCore import QPoint, QRect, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QDragEnterEvent, QDropEvent, QPainter, QPalette, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QFrame,
+    QHBoxLayout,
     QLabel,
     QLayout,
     QListWidget,
     QListWidgetItem,
     QMenu,
     QMessageBox,
+    QPushButton,
     QSizePolicy,
     QStyle,
     QTableWidget,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -91,12 +95,75 @@ def configure_accessible_table(table: QTableWidget) -> None:
     table.setWordWrap(False)
 
 
-def create_step_guide(steps_text: str) -> QLabel:
-    """Create a calm, high-contrast 1-2-3 desktop operation guide strip."""
-    lbl = QLabel(steps_text)
-    lbl.setObjectName("StepGuideLabel")
-    lbl.setWordWrap(True)
-    return lbl
+class DismissibleGuideBar(QFrame):
+    """Compact single-line operation hint strip with a one-click dismiss button."""
+
+    def __init__(self, steps_text: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("StepGuideBar")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 4, 6, 4)
+        lay.setSpacing(8)
+
+        self._label = QLabel(steps_text)
+        self._label.setObjectName("StepGuideLabel")
+        self._label.setWordWrap(True)
+        lay.addWidget(self._label, 1)
+
+        self._btn_close = QPushButton("✕")
+        self._btn_close.setProperty("ghost", True)
+        self._btn_close.setFixedSize(24, 24)
+        self._btn_close.setToolTip("收合操作提示")
+        self._btn_close.clicked.connect(self.hide)
+        lay.addWidget(self._btn_close, 0, Qt.AlignmentFlag.AlignTop)
+
+    def setText(self, text: str) -> None:
+        self._label.setText(text)
+
+    def text(self) -> str:
+        return self._label.text()
+
+
+def create_step_guide(steps_text: str) -> DismissibleGuideBar:
+    """Create a calm, dismissible 1-2-3 desktop operation guide strip."""
+    return DismissibleGuideBar(steps_text)
+
+
+class CollapsibleSection(QWidget):
+    """Clean collapsible panel to hide advanced/low-frequency controls by default."""
+
+    def __init__(
+        self,
+        title: str,
+        expanded: bool = False,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._title = title
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 4, 0, 0)
+        root.setSpacing(6)
+
+        self.toggle_btn = QPushButton()
+        self.toggle_btn.setCheckable(True)
+        self.toggle_btn.setChecked(expanded)
+        self.toggle_btn.setProperty("ghost", True)
+        self.toggle_btn.setStyleSheet("text-align: left; padding: 4px 6px; font-weight: 700;")
+        self.toggle_btn.toggled.connect(self._on_toggled)
+        root.addWidget(self.toggle_btn)
+
+        self.content = QWidget()
+        self.content_layout = QVBoxLayout(self.content)
+        self.content_layout.setContentsMargins(2, 2, 2, 4)
+        self.content_layout.setSpacing(6)
+        self.content.setVisible(expanded)
+        root.addWidget(self.content)
+        self._on_toggled(expanded)
+
+    def _on_toggled(self, checked: bool) -> None:
+        arrow = "▾" if checked else "▸"
+        self.toggle_btn.setText(f"{arrow}  {self._title}")
+        self.content.setVisible(checked)
 
 
 class FlowLayout(QLayout):

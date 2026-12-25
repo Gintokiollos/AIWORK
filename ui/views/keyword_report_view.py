@@ -46,6 +46,7 @@ from core.web_search_adapter import PRESET_MONITOR_SITES
 from services.keyword_report import KeywordReportResult, KeywordReportService
 from ui.views.base_view import BaseModuleView
 from ui.widgets.common import (
+    CollapsibleSection,
     FlowLayout,
     configure_accessible_table,
     create_step_guide,
@@ -202,16 +203,21 @@ class KeywordReportView(BaseModuleView):
         self.btn_search = QPushButton("開始搜尋與整理")
         self.btn_search.setProperty("primary", True)
         self.btn_search.clicked.connect(self.on_run_action)
-        self.btn_push = QPushButton("整理並推送簡報…")
-        self.btn_push.setProperty("teal", True)
+        self.btn_push = QPushButton("推送簡報…")
         self.btn_push.setEnabled(False)
         self.btn_push.clicked.connect(self._on_push_digest)
-        self.btn_export = QPushButton("匯出報表（Excel + 網頁版）")
+        self.btn_export = QPushButton("匯出報表")
         self.btn_export.setEnabled(False)
         self.btn_export.clicked.connect(self.on_export_action)
+        self.btn_toggle_right = QPushButton("顯示摘要面板")
+        self.btn_toggle_right.setCheckable(True)
+        self.btn_toggle_right.setChecked(False)
+        self.btn_toggle_right.setProperty("ghost", True)
+        self.btn_toggle_right.toggled.connect(self._toggle_right_pane)
         mode_bar.addWidget(self.btn_search)
         mode_bar.addWidget(self.btn_push)
         mode_bar.addWidget(self.btn_export)
+        mode_bar.addWidget(self.btn_toggle_right)
         root.addLayout(mode_bar)
 
         # ---- Local File Bar (only shown in local mode) ----
@@ -243,13 +249,13 @@ class KeywordReportView(BaseModuleView):
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.splitter.setChildrenCollapsible(False)
 
-        # Left pane: Search criteria
+        # Left pane: Search criteria (stacked vertical layout so inputs never clip horizontally)
         left = QGroupBox("搜尋與篩選條件")
-        form = QFormLayout(left)
-        form.setSpacing(8)
+        left_lay = QVBoxLayout(left)
+        left_lay.setSpacing(8)
 
         self.keywords_edit = QLineEdit()
-        self.keywords_edit.setPlaceholderText("輸入關鍵詞（以逗號分隔），如：室內空氣品質, 智慧節能")
+        self.keywords_edit.setPlaceholderText("輸入關鍵詞（逗號分隔），如：室內空氣品質, 智慧節能")
         self.keywords_edit.returnPressed.connect(self.on_run_action)
 
         self.channel_combo = QComboBox()
@@ -265,7 +271,7 @@ class KeywordReportView(BaseModuleView):
         self.site_preset_combo.currentIndexChanged.connect(self._on_site_preset_changed)
 
         self.sites_edit = QLineEdit(", ".join(next(iter(PRESET_MONITOR_SITES.values()))))
-        self.sites_edit.setPlaceholderText("以逗號分隔指定網站，如：dsop.gov.mo, iam.gov.mo, dsscu.gov.mo, bo.io.gov.mo, gcs.gov.mo")
+        self.sites_edit.setPlaceholderText("以逗號分隔指定網站，如：dsop.gov.mo, iam.gov.mo")
 
         self.max_results_spin = QSpinBox()
         self.max_results_spin.setRange(5, 60)
@@ -282,7 +288,7 @@ class KeywordReportView(BaseModuleView):
         self.source_combo.addItem("系統日誌", "log")
 
         for cb in (self.channel_combo, self.site_preset_combo, self.match_mode_combo, self.source_combo):
-            cb.setMinimumContentsLength(10)
+            cb.setMinimumContentsLength(8)
             cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
 
         self.start_date_check = QCheckBox("限制起始日期")
@@ -304,7 +310,7 @@ class KeywordReportView(BaseModuleView):
 
         # Daily automatic scan schedule (e.g. 09:00 every morning -> auto-generates 1-page briefing)
         self._radar_settings = QSettings("CompanyAIWorkbench", "TenderRadar")
-        self.daily_schedule_check = QCheckBox("每日定時自動巡查並產出簡報")
+        self.daily_schedule_check = QCheckBox("每日定時自動巡查簡報")
         self.daily_schedule_check.setChecked(
             bool(self._radar_settings.value("daily_enabled", False, type=bool))
         )
@@ -324,33 +330,64 @@ class KeywordReportView(BaseModuleView):
         if self.daily_schedule_check.isChecked():
             self._daily_timer.start()
 
-        form.addRow("關鍵詞：", self.keywords_edit)
+        # Primary fields (always visible, cleanly stacked)
+        left_lay.addWidget(QLabel("關鍵詞："))
+        left_lay.addWidget(self.keywords_edit)
+
         self.lbl_channel = QLabel("情報類型：")
-        form.addRow(self.lbl_channel, self.channel_combo)
+        left_lay.addWidget(self.lbl_channel)
+        left_lay.addWidget(self.channel_combo)
+
         self.lbl_site_preset = QLabel("網站範本：")
-        form.addRow(self.lbl_site_preset, self.site_preset_combo)
-        self.lbl_sites = QLabel("監控網站：")
-        form.addRow(self.lbl_sites, self.sites_edit)
-        self.lbl_max = QLabel("最多抓幾篇：")
-        form.addRow(self.lbl_max, self.max_results_spin)
+        left_lay.addWidget(self.lbl_site_preset)
+        left_lay.addWidget(self.site_preset_combo)
 
         self.lbl_match = QLabel("搜尋方式：")
-        form.addRow(self.lbl_match, self.match_mode_combo)
+        left_lay.addWidget(self.lbl_match)
+        left_lay.addWidget(self.match_mode_combo)
+
         self.lbl_source = QLabel("來源類型：")
-        form.addRow(self.lbl_source, self.source_combo)
+        left_lay.addWidget(self.lbl_source)
+        left_lay.addWidget(self.source_combo)
 
-        form.addRow(self.start_date_check, self.start_date_edit)
-        form.addRow(self.end_date_check, self.end_date_edit)
-        form.addRow("", self.dedup_check)
-        form.addRow(self.daily_schedule_check, self.daily_time_edit)
+        # Collapsible advanced settings (prevents clutter and horizontal overflow)
+        self.advanced_section = CollapsibleSection("更多篩選與排程設定", expanded=False)
+        adv = self.advanced_section.content_layout
 
+        self.lbl_sites = QLabel("監控網站（逗號分隔）：")
+        adv.addWidget(self.lbl_sites)
+        adv.addWidget(self.sites_edit)
+
+        max_row = QHBoxLayout()
+        self.lbl_max = QLabel("最多抓幾篇：")
+        max_row.addWidget(self.lbl_max)
+        max_row.addWidget(self.max_results_spin, 1)
+        adv.addLayout(max_row)
+
+        adv.addWidget(self.start_date_check)
+        adv.addWidget(self.start_date_edit)
+        adv.addWidget(self.end_date_check)
+        adv.addWidget(self.end_date_edit)
+        adv.addWidget(self.dedup_check)
+
+        sched_row = QHBoxLayout()
+        sched_row.addWidget(self.daily_schedule_check, 1)
+        sched_row.addWidget(self.daily_time_edit)
+        adv.addLayout(sched_row)
+
+        adv.addWidget(QLabel("資料品質："))
         self.kpi_box = QTextBrowser()
-        self.kpi_box.setMaximumHeight(130)
-        form.addRow("資料品質：", self.kpi_box)
+        self.kpi_box.setMaximumHeight(110)
+        adv.addWidget(self.kpi_box)
+
+        left_lay.addWidget(self.advanced_section)
+        left_lay.addStretch(1)
+
         left_scroll = QScrollArea()
         left_scroll.setWidgetResizable(True)
+        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         left_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        left_scroll.setMinimumWidth(285)
+        left_scroll.setMinimumWidth(250)
         left_scroll.setWidget(left)
         self.splitter.addWidget(left_scroll)
 
@@ -405,14 +442,22 @@ class KeywordReportView(BaseModuleView):
         self.btn_open_url.setEnabled(False)
         self.btn_open_url.clicked.connect(self._open_selected_url)
         r_lay.addWidget(self.btn_open_url)
-        self.splitter.addWidget(right)
+        self.right_pane = right
+        self.right_pane.setVisible(False)
+        self.splitter.addWidget(self.right_pane)
 
-        self.splitter.setSizes([310, 540, 315])
+        self.splitter.setSizes([280, 740, 315])
         root.addWidget(self.splitter, 1)
 
         self._selected_url = ""
         self._refresh_online_badge()
         self._switch_mode("web")
+
+    def _toggle_right_pane(self, show: bool) -> None:
+        self.right_pane.setVisible(show)
+        self.btn_toggle_right.setText("收合摘要面板" if show else "顯示摘要面板")
+        if show:
+            self.splitter.setSizes([270, 560, 315])
 
     def _refresh_online_badge(self) -> None:
         is_on = self.online_check.isChecked()

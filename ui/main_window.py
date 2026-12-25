@@ -12,6 +12,7 @@ from PySide6.QtCore import QSettings, QSize, QTimer, QUrl, Qt
 from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -26,7 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.config import AppConfig
+from core.config import AppConfig, INDUSTRY_PROFILES
 from core.db import WorkbenchDB
 from core.embedding_adapter import EmbeddingAdapter
 from core.llm_adapter import LLMAdapter
@@ -41,6 +42,8 @@ from core.updater import (
 from core.version import APP_EXECUTABLE_NAME, APP_VERSION
 from core.video_adapter import VideoAdapter
 from services.doc_organizer import DocOrganizerService
+from services.field_dispatch import FieldDispatchService
+from services.hr_service import HRService
 from services.image_finder import ImageFinderService
 from services.keyword_report import KeywordReportService
 from services.knowledge_base import KnowledgeBaseService
@@ -50,7 +53,9 @@ from ui.icons import make_icon
 from ui.theme import DEFAULT_FONT_PT, FONT_STEPS_PT, apply_app_theme
 from ui.views.base_view import BaseModuleView, wait_for_retired_workers
 from ui.views.doc_organizer_view import DocOrganizerView
+from ui.views.field_dispatch_view import FieldDispatchView
 from ui.views.home_view import HomeView
+from ui.views.hr_view import HRView
 from ui.views.image_finder_view import ImageFinderView
 from ui.views.keyword_report_view import KeywordReportView
 from ui.views.knowledge_base_view import KnowledgeBaseView
@@ -96,6 +101,7 @@ class MainWindow(QMainWindow):
         self._init_menubar()
         self._init_statusbar()
         self._apply_theme_now()
+        self.apply_industry_profile()
         self._refresh_mode_status()
 
         # Select Home by default
@@ -112,6 +118,8 @@ class MainWindow(QMainWindow):
         self.quote_service = QuoteGeneratorService(self.db, self.llm, self.config)
         self.image_service = ImageFinderService(self.llm, self.db)
         self.video_service = VideoStudioService(self.llm, self.video_adapter, self.db)
+        self.hr_service = HRService(self.db, self.llm, self.config)
+        self.dispatch_service = FieldDispatchService(self.db, self.config)
 
         self.home_view = HomeView(db=self.db)
         self.doc_view = DocOrganizerView(self.doc_service)
@@ -123,8 +131,10 @@ class MainWindow(QMainWindow):
         self.image_view = ImageFinderView(self.image_service)
         self.video_view = VideoStudioView(self.video_service)
         self.task_log_view = TaskLogView(self.db)
+        self.hr_view = HRView(self.hr_service)
+        self.dispatch_view = FieldDispatchView(self.dispatch_service)
 
-        # Ordered stack entries (indexed 0..7)
+        # Ordered stack entries (indexed 0..9; keep 0..7 unchanged for backward compatibility)
         self.module_entries: list[tuple[str, BaseModuleView]] = [
             ("工作台總覽", self.home_view),      # 0
             ("報價方案", self.quote_view),       # 1
@@ -134,36 +144,45 @@ class MainWindow(QMainWindow):
             ("文檔歸檔", self.doc_view),         # 5
             ("企業知識庫", self.kb_view),        # 6
             ("工作紀錄", self.task_log_view),    # 7
+            ("人力資源", self.hr_view),          # 8
+            ("外勤派班打卡", self.dispatch_view), # 9
+        ]
+        self._module_keys: list[str] = [
+            "home", "quote", "report", "video", "image", "doc", "kb", "log", "hr", "dispatch",
         ]
         self._module_headers: list[tuple[str, str]] = [
-            ("工作台總覽", "依業務場景快速啟動：客戶商機、物業工程分析、內部資料管理"),
-            ("自動報價方案", "精準計價、正式 Word 報價單、專案套組、一鍵產出客戶方案書"),
-            ("行業標書情報雷達", "監控政府公開標書、澳門日報、文章視頻，自動評分摘要並一鍵推送"),
-            ("AI 腳本短片剪輯", "規劃每幕分鏡腳本，或匯入長影片由 AI 挑出業務精華並以 FFmpeg 一鍵剪成短片"),
-            ("物業巡查／工程圖分析", "支援現場照片、PDF 工程圖、CAD (.dxf) 審圖點位清點，匯出圖文巡查報告"),
-            ("文檔拆解歸檔", "批次讀取 Word / Excel / PDF / .doc，自動依公司歸檔並整理待辦"),
-            ("企業知識庫", "批次讀入公司資料夾與文件，支援一鍵匯出／匯入知識庫壓縮包交接給新人，每則回答嚴格附出處"),
-            ("歷史工作紀錄", "追蹤所有報價、標書簡報、巡查報告、短片及歸檔歷程，雙擊直接開啟成品"),
+            ("工作台總覽", "今日待辦提醒與常用作業快速入口"),
+            ("自動報價方案", "精準計價、原版 Word 報價單、專案套組"),
+            ("行業標書情報雷達", "監控澳門 5 大官方招標網與新聞，每日自動產出簡報"),
+            ("AI 腳本短片剪輯", "分鏡腳本規劃與 FFmpeg 精彩片段一鍵成片"),
+            ("物業巡查／工程圖分析", "現場照片、PDF 工程圖與 CAD (.dxf) 審圖整改報告"),
+            ("文檔拆解歸檔", "批次讀取 Word / Excel / PDF，自動依公司歸檔"),
+            ("企業知識庫", "讀入公司文件並依原文出處精準問答"),
+            ("歷史工作紀錄", "追蹤所有成品歷程，雙擊直接開啟"),
+            ("人力資源管理", "員工名冊、職安卡／藍卡到期預警、請假審批、薪資精算與 AI 招聘"),
+            ("外勤派班與照片打卡", "清潔／外勤排班、員工到場與完工照片打卡驗收（預留 Server／域名同步接口）"),
         ]
         self._sidebar_icon_names = [
-            "home", "quote", "radar", "video", "blueprint", "folder", "book", "history",
+            "home", "quote", "radar", "video", "blueprint", "folder", "book", "history", "users", "map_pin",
         ]
         self._sidebar_tooltips = [
-            "總覽首頁：即時掌握工作台狀態並一鍵進入各分類模組",
-            "報價方案：精準計價、正式 Word 報價單、客戶 AI 方案建議書",
-            "標書情報：政府標書、澳門日報、行業視頻監控推送",
+            "總覽首頁：今日提醒與快速入口",
+            "報價方案：精準計價、原版 Word 報價單、客戶 AI 方案書",
+            "標書情報：澳門官方標書、日報、行業視頻監控推送",
             "腳本剪輯：分鏡規劃、FFmpeg 精彩片段一鍵成片",
             "工程巡查：現場照片、PDF、CAD(.dxf) 巡查審圖及圖文報告",
             "文檔歸檔：拆看 Word / Excel / PDF / .doc 並依公司分資料夾",
             "企業知識庫：讀入公司文件並以白話提問附原文出處",
             "工作紀錄：查看歷史輸出並雙擊開啟檔案",
+            "人力資源：員工名冊、職安卡／藍卡到期預警、請假審批、薪資試算與 AI 履歷篩選",
+            "外勤派班打卡：清潔／外勤排班、員工上傳照片打卡與主管驗收（支援預留伺服器同步接口）",
         ]
         # Grouped sidebar structure: (section_label_or_None, list of stack_indices or "settings")
         self._sidebar_groups: list[tuple[str | None, list[int | str]]] = [
             (None, [0]),
             ("客戶商機", [1, 2, 3]),
-            ("物業工程", [4]),
-            ("內部資料", [5, 6]),
+            ("現場與外勤", [9, 4]),
+            ("行政與人事", [8, 5, 6]),
             ("系統", [7, "settings"]),
         ]
         self._stack_to_sidebar_row: dict[int, int] = {}
@@ -240,6 +259,22 @@ class MainWindow(QMainWindow):
         self.home_view.navigate_to.connect(self.navigate_to_module)
         sb_lay.addWidget(self.sidebar, 1)
 
+        # ---- Quick Industry Template Switcher at bottom of Sidebar ----
+        prof_box = QVBoxLayout()
+        prof_box.setContentsMargins(12, 4, 12, 4)
+        prof_box.setSpacing(4)
+        prof_lbl = QLabel("行業功能模版")
+        prof_lbl.setStyleSheet("color: #64748B; font-size: 8.5pt; font-weight: 700;")
+        self.profile_combo = QComboBox()
+        self.profile_combo.setToolTip("快速切換行業模版，自動隱藏該類公司不需要的功能模組")
+        for key, (label, _mods) in INDUSTRY_PROFILES.items():
+            short_lbl = label.split("（")[0]
+            self.profile_combo.addItem(short_lbl, key)
+        self.profile_combo.currentIndexChanged.connect(self._on_profile_combo_changed)
+        prof_box.addWidget(prof_lbl)
+        prof_box.addWidget(self.profile_combo)
+        sb_lay.addLayout(prof_box)
+
         outer.addWidget(self.sidebar_frame)
 
         # ---- Right Main Area: Sleek Top Header Bar + Content Stack ----
@@ -283,33 +318,16 @@ class MainWindow(QMainWindow):
         self.btn_tb_folder.setToolTip("打開檔案總管檢視所有匯出成品")
         self.btn_tb_folder.clicked.connect(self._open_exports_folder)
 
-        self.btn_tb_font_down = QPushButton("A-")
-        self.btn_tb_font_down.setProperty("ghost", True)
-        self.btn_tb_font_down.setToolTip("縮小介面字體")
-        self.btn_tb_font_down.clicked.connect(self.decrease_font_size)
-
-        self.btn_tb_font_up = QPushButton("A+")
-        self.btn_tb_font_up.setProperty("ghost", True)
-        self.btn_tb_font_up.setToolTip("放大介面字體")
-        self.btn_tb_font_up.clicked.connect(self.increase_font_size)
-
-        self.btn_tb_theme = QPushButton("深淺色")
-        self.btn_tb_theme.setProperty("ghost", True)
-        self.btn_tb_theme.setToolTip("切換明亮淺色／護眼深色主題")
-        self.btn_tb_theme.clicked.connect(self.toggle_theme)
-
-        self.btn_tb_help = QPushButton("說明")
-        self.btn_tb_help.setProperty("ghost", True)
-        self.btn_tb_help.clicked.connect(self._show_about)
+        self.btn_tb_settings = QPushButton("系統設定")
+        self.btn_tb_settings.setProperty("ghost", True)
+        self.btn_tb_settings.setToolTip("公司抬頭、幣別、匯率、推送及 AI 連線設定（字體與主題可由「檢視」選單調整）")
+        self.btn_tb_settings.clicked.connect(self.open_settings_dialog)
 
         for b in (
             self.btn_tb_update,
             self.btn_tb_stop,
             self.btn_tb_folder,
-            self.btn_tb_font_down,
-            self.btn_tb_font_up,
-            self.btn_tb_theme,
-            self.btn_tb_help,
+            self.btn_tb_settings,
         ):
             hb_lay.addWidget(b)
 
@@ -443,8 +461,7 @@ class MainWindow(QMainWindow):
                 item.setIcon(make_icon(icon_name, color=sel_fg if target == cur_stack else fg, size=18))
 
         self.btn_tb_folder.setIcon(make_icon("folder", color=fg, size=16))
-        self.btn_tb_theme.setIcon(make_icon("sun" if self._dark_mode else "moon", color=fg, size=16))
-        self.btn_tb_help.setIcon(make_icon("help", color=fg, size=16))
+        self.btn_tb_settings.setIcon(make_icon("settings", color=fg, size=16))
         self.btn_tb_stop.setIcon(make_icon("stop", color="#DC2626", size=16))
         self.btn_tb_update.setIcon(make_icon("download", color="#FFFFFF", size=16))
 
@@ -579,6 +596,7 @@ class MainWindow(QMainWindow):
             self.llm._client = None
             self.embedding._client = None
             self.report_view.online_check.setChecked(self.config.enable_web_search)
+            self.apply_industry_profile()
             for _, view in self.module_entries:
                 view.on_config_changed()
             self._refresh_mode_status()
@@ -612,6 +630,62 @@ class MainWindow(QMainWindow):
             f"本地資料庫：{'正常' if db_ok else '未初始化'} ({self.db.db_path})\n"
             f"資料目錄：{get_data_dir()}",
         )
+
+    def _on_profile_combo_changed(self, _idx: int) -> None:
+        key = str(self.profile_combo.currentData() or "full")
+        if key == self.config.industry_profile:
+            return
+        self.config.industry_profile = key
+        try:
+            self.config.save_to_env()
+        except Exception:
+            pass
+        self.apply_industry_profile()
+        self._set_task_status(f"已切換行業功能模版：{self.profile_combo.currentText()}")
+
+    def apply_industry_profile(self) -> None:
+        """Show/hide sidebar items and Home quick cards based on the active industry template."""
+        enabled = self.config.get_enabled_module_keys()
+
+        # Sync sidebar switcher dropdown without re-triggering save
+        self.profile_combo.blockSignals(True)
+        p_idx = self.profile_combo.findData(self.config.industry_profile)
+        self.profile_combo.setCurrentIndex(p_idx if p_idx >= 0 else 0)
+        self.profile_combo.blockSignals(False)
+
+        # Hide disabled module rows and hide any section header whose items are all hidden
+        current_header_item: Optional[QListWidgetItem] = None
+        visible_in_section = 0
+        for row in range(self.sidebar.count()):
+            item = self.sidebar.item(row)
+            if item is None:
+                continue
+            target = item.data(Qt.ItemDataRole.UserRole)
+            if target == "header":
+                if current_header_item is not None:
+                    current_header_item.setHidden(visible_in_section == 0)
+                current_header_item = item
+                visible_in_section = 0
+            elif target == "settings":
+                item.setHidden(False)
+                visible_in_section += 1
+            elif isinstance(target, int) and 0 <= target < len(self._module_keys):
+                m_key = self._module_keys[target]
+                is_visible = m_key in enabled
+                item.setHidden(not is_visible)
+                if is_visible:
+                    visible_in_section += 1
+        if current_header_item is not None:
+            current_header_item.setHidden(visible_in_section == 0)
+
+        # If currently viewing a module that was just hidden, return cleanly to Home
+        cur_stack = self.stack.currentIndex()
+        if 0 <= cur_stack < len(self._module_keys) and self._module_keys[cur_stack] not in enabled:
+            self.navigate_to_module(0)
+
+        # Update HomeView quick-launch cards to match active template
+        if hasattr(self.home_view, "apply_enabled_modules"):
+            self.home_view.apply_enabled_modules(enabled)
 
     def _apply_theme_now(self) -> None:
         app = QApplication.instance()

@@ -414,10 +414,24 @@ class QuoteGeneratorService:
         price_col_index: Optional[int] = None,
         prefer_currency: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Inspect Word (.docx) quotation tables, detect 2-row merged headers, market vs cost prices, and conflicts."""
+        """Inspect Word (.docx / .doc) quotation tables, detect 2-row merged headers, market vs cost prices, and conflicts."""
+        import tempfile
         from docx import Document
+        from core.file_parsers import convert_legacy_doc_to_docx
 
         p = Path(docx_path)
+        if p.suffix.lower() == ".doc":
+            with tempfile.TemporaryDirectory() as td:
+                converted = convert_legacy_doc_to_docx(p, Path(td))
+                if not converted:
+                    raise ValueError(
+                        "讀取舊版 .doc 價目表需要本機安裝 Microsoft Word、WPS 或 LibreOffice 進行無損轉檔，或請先將檔案另存為 .docx。"
+                    )
+                return self.preview_products_docx(
+                    converted,
+                    price_col_index=price_col_index,
+                    prefer_currency=prefer_currency,
+                )
         doc = Document(str(p))
         target_cur = (prefer_currency or self.config.default_currency or "HKD").upper()
         existing_map = {pr["sku"]: pr for pr in self.db.list_products(include_inactive=True)}
@@ -1016,7 +1030,7 @@ class QuoteGeneratorService:
         tpl_p = Path(template_path) if template_path else (
             Path(self.config.quote_template_path) if self.config.quote_template_path else None
         )
-        if tpl_p and tpl_p.exists() and tpl_p.suffix.lower() == ".docx":
+        if tpl_p and tpl_p.exists() and tpl_p.suffix.lower() in (".docx", ".doc"):
             return self.export_quote_from_template(draft, tpl_p, output_dir=output_dir)
 
         from docx import Document
@@ -1123,11 +1137,22 @@ class QuoteGeneratorService:
         template_path: Path | str,
         output_dir: Optional[Path] = None,
     ) -> Path:
-        """Fill any user-provided reference quotation template (.docx or .xlsx) while preserving its layout & style."""
+        """Fill any user-provided reference quotation template (.docx, .doc, or .xlsx) while preserving its layout & style."""
+        import tempfile
+        from core.file_parsers import convert_legacy_doc_to_docx
+
         tpl = Path(template_path)
         if not tpl.exists():
             raise FileNotFoundError(f"找不到參考報價單範本：{tpl}")
         ext = tpl.suffix.lower()
+        if ext == ".doc":
+            with tempfile.TemporaryDirectory() as td:
+                converted = convert_legacy_doc_to_docx(tpl, Path(td))
+                if not converted:
+                    raise ValueError(
+                        "套用舊版 .doc 報價單範本需要本機安裝 Microsoft Word、WPS 或 LibreOffice 自動轉檔，或請先將範本另存為 .docx。"
+                    )
+                return self.export_quote_from_template(draft, converted, output_dir=output_dir)
         out_dir = Path(output_dir) if output_dir else get_exports_dir("quotes")
         out_dir.mkdir(parents=True, exist_ok=True)
         safe_qno = sanitize_path_component(draft.quote_no, fallback="quote", max_len=60)

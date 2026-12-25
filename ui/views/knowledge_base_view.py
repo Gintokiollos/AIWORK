@@ -67,9 +67,15 @@ class KnowledgeBaseView(BaseModuleView):
         self.btn_ask.setProperty("primary", True)
         self.btn_ask.setMinimumWidth(116)
         self.btn_ask.clicked.connect(self.on_run_action)
+        self.btn_toggle_right = QPushButton("顯示回答來源")
+        self.btn_toggle_right.setCheckable(True)
+        self.btn_toggle_right.setChecked(False)
+        self.btn_toggle_right.setProperty("ghost", True)
+        self.btn_toggle_right.toggled.connect(self._toggle_right_pane)
         top.addWidget(lbl_q)
         top.addWidget(self.question_edit, 1)
         top.addWidget(self.btn_ask)
+        top.addWidget(self.btn_toggle_right)
         root.addLayout(top)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -93,7 +99,6 @@ class KnowledgeBaseView(BaseModuleView):
         imp_lay.addWidget(self.drop_list)
 
         self.btn_pick_folder = QPushButton("選擇資料夾並自動讀入…")
-        self.btn_pick_folder.setProperty("teal", True)
         self.btn_pick_folder.setToolTip(
             "選取資料夾後自動遞迴掃描並將所有支援格式（Word / Excel / PDF / TXT / MD / CSV）一併記進知識庫"
         )
@@ -184,14 +189,22 @@ class KnowledgeBaseView(BaseModuleView):
         self.snippet_viewer = QTextBrowser()
         self.snippet_viewer.setMaximumHeight(165)
         right_lay.addWidget(self.snippet_viewer)
-        self.splitter.addWidget(right)
+        self.right_pane = right
+        self.right_pane.setVisible(False)
+        self.splitter.addWidget(self.right_pane)
 
-        self.splitter.setSizes([355, 385, 395])
+        self.splitter.setSizes([340, 680, 360])
         for i in range(self.splitter.count()):
             self.splitter.widget(i).setMinimumWidth(240 if i == 0 else 180)
         root.addWidget(self.splitter, 1)
         self._last_answer: KnowledgeAnswer | None = None
         self.refresh_doc_table()
+
+    def _toggle_right_pane(self, show: bool) -> None:
+        self.right_pane.setVisible(show)
+        self.btn_toggle_right.setText("收合回答來源" if show else "顯示回答來源")
+        if show:
+            self.splitter.setSizes([320, 440, 360])
 
     def on_font_changed(self, font_pt: int) -> None:
         self.doc_table.resizeColumnToContents(1)
