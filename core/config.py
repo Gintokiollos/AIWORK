@@ -10,6 +10,7 @@ from typing import Any, Dict
 from dotenv import dotenv_values, load_dotenv
 
 from core.paths import get_env_file_path
+from core.sanitize import safe_float, safe_int
 from core.secret_store import decrypt_secret, encrypt_secret, is_encrypted_secret
 from core.version import DEFAULT_UPDATE_REPO
 
@@ -90,6 +91,7 @@ class AppConfig:
     auto_check_updates: bool = True
     industry_profile: str = "full"
     enabled_modules: str = ""  # comma-separated module keys for custom profile
+    company_bind_code: str = "AIWORK88"  # short code for employee mobile binding on LAN
     sync_server_url: str = ""  # reserved external Server / domain URL for mobile field sync
     sync_api_token: str = ""   # reserved Bearer token for remote sync server (DPAPI encrypted)
     extra: Dict[str, str] = field(default_factory=dict)
@@ -166,7 +168,7 @@ class AppConfig:
             # Only load default .env into os.environ (never pollute os.environ from custom temp env_path)
             if env_path is None:
                 load_dotenv(dotenv_path=target, override=False)
-            raw = dotenv_values(target)
+            raw = dotenv_values(target, interpolate=False)
             file_values = {k: (v or "") for k, v in raw.items() if k}
 
         def get(key: str, default: str = "") -> str:
@@ -179,17 +181,11 @@ class AppConfig:
                 return decrypt_secret(val) if key in SECRET_ENV_KEYS else val
             return default
 
-        def get_int(key: str, default: int) -> int:
-            try:
-                return int(get(key, str(default)))
-            except ValueError:
-                return default
+        def get_int(key: str, default: int, min_val: int | None = None, max_val: int | None = None) -> int:
+            return safe_int(get(key, str(default)), default=default, min_val=min_val, max_val=max_val)
 
-        def get_float(key: str, default: float) -> float:
-            try:
-                return float(get(key, str(default)))
-            except ValueError:
-                return default
+        def get_float(key: str, default: float, min_val: float | None = None, max_val: float | None = None) -> float:
+            return safe_float(get(key, str(default)), default=default, min_val=min_val, max_val=max_val)
 
         ai_mode = "mock" if force_mock else get("AI_MODE", "auto")
         cfg = cls(
@@ -198,18 +194,18 @@ class AppConfig:
             llm_api_key=get("LLM_API_KEY", ""),
             llm_model_name=get("LLM_MODEL_NAME", "qwen3.8-flash"),
             llm_vision_model=get("LLM_VISION_MODEL", "doubao-seed-2-1-pro-260915"),
-            llm_timeout_seconds=get_int("LLM_TIMEOUT_SECONDS", 60),
-            llm_max_retries=get_int("LLM_MAX_RETRIES", 2),
+            llm_timeout_seconds=get_int("LLM_TIMEOUT_SECONDS", 60, min_val=1, max_val=600),
+            llm_max_retries=get_int("LLM_MAX_RETRIES", 2, min_val=0, max_val=10),
             embedding_base_url=get("EMBEDDING_BASE_URL", ""),
             embedding_api_key=get("EMBEDDING_API_KEY", ""),
             embedding_model_name=get("EMBEDDING_MODEL_NAME", ""),
             video_api_base_url=get("VIDEO_API_BASE_URL", ""),
             video_api_key=get("VIDEO_API_KEY", ""),
             video_model_name=get("VIDEO_MODEL_NAME", "doubao-seedance-2-5-260628"),
-            video_timeout_seconds=get_int("VIDEO_TIMEOUT_SECONDS", 90),
+            video_timeout_seconds=get_int("VIDEO_TIMEOUT_SECONDS", 90, min_val=1, max_val=600),
             company_name=get("COMPANY_NAME", "示範企業科技有限公司"),
             default_currency=get("DEFAULT_CURRENCY", "HKD"),
-            default_tax_rate=get_float("DEFAULT_TAX_RATE", 0.05),
+            default_tax_rate=get_float("DEFAULT_TAX_RATE", 0.05, min_val=0.0, max_val=1.0),
             enable_web_search=get("ENABLE_WEB_SEARCH", "true").strip().lower() not in ("0", "false", "no", "off"),
             quote_template_path=get("QUOTE_TEMPLATE_PATH", ""),
             update_repo=get("UPDATE_REPO", DEFAULT_UPDATE_REPO),
@@ -217,6 +213,7 @@ class AppConfig:
             auto_check_updates=get("AUTO_CHECK_UPDATES", "true").strip().lower() not in ("0", "false", "no", "off"),
             industry_profile=get("INDUSTRY_PROFILE", "full").strip().lower() or "full",
             enabled_modules=get("ENABLED_MODULES", ""),
+            company_bind_code=get("COMPANY_BIND_CODE", "AIWORK88").strip().upper() or "AIWORK88",
             sync_server_url=get("SYNC_SERVER_URL", ""),
             sync_api_token=get("SYNC_API_TOKEN", ""),
         )
@@ -275,6 +272,7 @@ class AppConfig:
             "AUTO_CHECK_UPDATES": "true" if self.auto_check_updates else "false",
             "INDUSTRY_PROFILE": str(self.industry_profile or "full").replace("\r", "").replace("\n", "").strip(),
             "ENABLED_MODULES": str(self.enabled_modules or "").replace("\r", "").replace("\n", "").strip(),
+            "COMPANY_BIND_CODE": str(self.company_bind_code or "AIWORK88").replace("\r", "").replace("\n", "").strip().upper(),
             "SYNC_SERVER_URL": str(self.sync_server_url or "").replace("\r", "").replace("\n", "").strip(),
             "SYNC_API_TOKEN": str(self.sync_api_token or "").replace("\r", "").replace("\n", "").strip(),
         }

@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List
 
 from core.config import AppConfig
+from core.sanitize import is_safe_http_url
 
 
 @dataclass
@@ -55,6 +56,8 @@ class RemoteSyncClient:
         return hdrs
 
     def _request_json(self, method: str, path: str, payload: Any = None) -> tuple[int, Any]:
+        if not is_safe_http_url(self.base_url):
+            raise ValueError("不合法的同步伺服器網址，僅支援 http:// 或 https://")
         url = f"{self.base_url}{path}"
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
         req = urllib.request.Request(url, data=data, headers=self._headers(), method=method)
@@ -114,7 +117,8 @@ class RemoteSyncClient:
             qs = f"?since={urllib.parse.quote(since_iso)}" if since_iso else ""
             code, payload = self._request_json("GET", f"/api/v1/checkin/pull{qs}")
             if 200 <= code < 300:
-                items = payload.get("checkins", []) if isinstance(payload, dict) else []
+                raw_items = payload.get("checkins", []) if isinstance(payload, dict) else []
+                items = raw_items if isinstance(raw_items, list) else []
                 return SyncResult(True, "remote", f"已從伺服器拉取 {len(items)} 筆員工手機打卡紀錄。", payload)
             return SyncResult(False, "remote", f"拉取打卡失敗（HTTP {code}）：{str(payload)[:160]}")
         except Exception as exc:
@@ -131,7 +135,7 @@ class RemoteSyncClient:
         try:
             code, data = self._request_json(
                 "POST",
-                f"/api/v1/checkin/{task_id}/review",
+                f"/api/v1/checkin/{int(task_id)}/review",
                 {"approved": approved, "review_note": review_note},
             )
             if 200 <= code < 300:

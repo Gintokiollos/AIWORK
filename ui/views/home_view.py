@@ -132,10 +132,11 @@ class HomeView(BaseModuleView):
         hero_txt.addWidget(self.lbl_today_alert)
         h_lay.addLayout(hero_txt, 1)
 
-        hero_cta = QPushButton("開始報價方案 →")
-        hero_cta.setProperty("primary", True)
-        hero_cta.clicked.connect(lambda: self.navigate_to.emit(1))
-        h_lay.addWidget(hero_cta)
+        self._hero_target_stack: int = 1
+        self.hero_cta = QPushButton("開始報價方案 →")
+        self.hero_cta.setProperty("primary", True)
+        self.hero_cta.clicked.connect(lambda: self.navigate_to.emit(self._hero_target_stack))
+        h_lay.addWidget(self.hero_cta)
         root.addWidget(hero)
 
         # ---- Live Workspace KPI Strip ----
@@ -189,6 +190,16 @@ class HomeView(BaseModuleView):
                 item.widget().deleteLater()
 
         chosen = [c for c in ALL_QUICK_CARDS if c[0] in self._enabled_keys][:4]
+        if "quote" in self._enabled_keys:
+            self._hero_target_stack = 1
+            self.hero_cta.setText("開始報價方案 →")
+            self.hero_cta.setVisible(True)
+        elif chosen:
+            self._hero_target_stack = chosen[0][1]
+            self.hero_cta.setText(f"{chosen[0][6]} →")
+            self.hero_cta.setVisible(True)
+        else:
+            self.hero_cta.setVisible(False)
         for idx, (_mkey, target_stack, icon_name, tag_text, title, desc, btn_text) in enumerate(chosen):
             card = QFrame()
             card.setObjectName("FeatureCard")

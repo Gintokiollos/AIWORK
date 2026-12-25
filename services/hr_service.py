@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import html
+import io
 import json
 import re
 from dataclasses import dataclass, field
@@ -24,7 +25,7 @@ from core.config import AppConfig
 from core.db import WorkbenchDB
 from core.llm_adapter import LLMAdapter
 from core.file_parsers import parse_document
-from core.sanitize import safe_float
+from core.sanitize import clean_xml_text, safe_float, sanitize_path_component
 
 
 @dataclass
@@ -276,12 +277,17 @@ class HRService:
             "月薪", "幣別", "入職日期", "電話", "狀態",
             "職安卡到期日", "藍卡到期日", "專業牌照名稱", "專業牌照到期日", "備註",
         ]
+        def _safe_csv_cell(val: Any) -> Any:
+            if isinstance(val, str) and val and val[0] in ("=", "+", "-", "@", "\t", "\r"):
+                return f"'{val}"
+            return val
+
         emps = self.db.list_hr_employees()
         with open(output_path, "w", encoding="utf-8-sig", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(headers)
             for e in emps:
-                writer.writerow([e.get(k, "") for k in fields])
+                writer.writerow([_safe_csv_cell(e.get(k, "")) for k in fields])
         return output_path
 
     def import_employees_csv(self, csv_path: Path) -> int:
@@ -315,7 +321,7 @@ class HRService:
             "備註": "notes", "notes": "notes",
         }
 
-        reader = csv.DictReader(text.splitlines())
+        reader = csv.DictReader(io.StringIO(text.replace("\x00", "")))
         count = 0
         for idx, row in enumerate(reader, 1):
             norm: Dict[str, Any] = {}
@@ -344,23 +350,26 @@ class HRService:
         """Strictly deterministic Python math for monthly payroll draft (never uses LLM math)."""
         overtime_map = overtime_map or {}
         allowance_map = allowance_map or {}
+        fss_employee_fee = safe_float(fss_employee_fee, default=30.0, min_val=0.0)
+        ym = (month_ym or "").strip()
         leaves = self.db.list_hr_leaves(500)
         unpaid_by_emp: Dict[str, float] = {}
-        for lv in leaves:
-            if lv.get("status") != "已批准":
-                continue
-            if lv.get("leave_type") != "事假":
-                continue
-            if str(lv.get("start_date", "")).startswith(month_ym):
-                eid = str(lv["emp_id"])
-                unpaid_by_emp[eid] = unpaid_by_emp.get(eid, 0.0) + safe_float(lv.get("days", 0.0))
+        if ym:
+            for lv in leaves:
+                if lv.get("status") != "已批准":
+                    continue
+                if lv.get("leave_type") != "事假":
+                    continue
+                if str(lv.get("start_date", "")).startswith(ym):
+                    eid = str(lv["emp_id"])
+                    unpaid_by_emp[eid] = unpaid_by_emp.get(eid, 0.0) + safe_float(lv.get("days", 0.0), default=0.0, min_val=0.0)
 
         rows: List[PayrollRow] = []
         for emp in self.db.list_hr_employees():
             if emp.get("status") == "離職":
                 continue
             eid = str(emp["emp_id"])
-            base = round(safe_float(emp.get("base_salary", 0.0)), 2)
+            base = round(safe_float(emp.get("base_salary", 0.0), default=0.0, min_val=0.0), 2)
             ot = round(safe_float(overtime_map.get(eid, 0.0), min_val=0.0), 2)
             allow = round(safe_float(allowance_map.get(eid, 0.0), min_val=0.0), 2)
             unpaid_days = round(unpaid_by_emp.get(eid, 0.0), 2)
@@ -396,12 +405,14 @@ class HRService:
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        xlsx_path = out_dir / f"薪資試算草稿_{month_ym}_{stamp}.xlsx"
-        html_path = out_dir / f"薪資試算糧單_{month_ym}_{stamp}.html"
+        safe_ym = sanitize_path_component(month_ym, fallback="month", max_len=20)
+        xlsx_path = out_dir / f"薪資試算草稿_{safe_ym}_{stamp}.xlsx"
+        html_path = out_dir / f"薪資試算糧單_{safe_ym}_{stamp}.html"
 
         wb = openpyxl.Workbook()
         ws = wb.active
-        ws.title = f"薪資試算_{month_ym}"
+        safe_sheet_ym = re.sub(r"[\[\]:*?/\\]+", "_", safe_ym)
+        ws.title = f"薪資試算_{safe_sheet_ym}"[:31]
         headers = [
             "工號", "姓名", "部門", "職位", "幣別",
             "底薪", "加班費", "工地／交通津貼", "事假天數", "事假扣款", "社保(FSS)", "實發薪資",
@@ -410,7 +421,8 @@ class HRService:
         total_net = 0.0
         for r in rows:
             ws.append([
-                r.emp_id, r.emp_name, r.department, r.position, r.currency,
+                clean_xml_text(r.emp_id), clean_xml_text(r.emp_name), clean_xml_text(r.department),
+                clean_xml_text(r.position), clean_xml_text(r.currency),
                 r.base_salary, r.overtime_pay, r.allowance,
                 r.unpaid_leave_days, r.leave_deduction, r.fss_deduction, r.net_pay,
             ])
@@ -424,7 +436,7 @@ class HRService:
             f"<td>{html.escape(r.department)}</td><td>{r.base_salary:,.2f}</td>"
             f"<td>{r.overtime_pay:,.2f}</td><td>{r.allowance:,.2f}</td>"
             f"<td>-{r.leave_deduction:,.2f}</td><td>-{r.fss_deduction:,.2f}</td>"
-            f"<td><strong>{r.currency} {r.net_pay:,.2f}</strong></td></tr>"
+            f"<td><strong>{html.escape(r.currency)} {r.net_pay:,.2f}</strong></td></tr>"
             for r in rows
         )
         doc_html = f"""<!DOCTYPE html>
@@ -465,18 +477,21 @@ td:nth-child(1),td:nth-child(2),td:nth-child(3){{text-align:left;}}
         requirements = requirements.strip() or "熟悉澳門機電／空調系統維護、持有效職安卡"
         comp = self.config.company_name or "本公司"
 
-        if self.config.is_live_llm:
+        if self.config.is_live_llm or self.llm._raw_caller is not None:
             prompt = (
                 f"請為澳門工程企業「{comp}」撰寫一份專業繁體中文職位說明書（JD）及 5 題面試評估問題。\n"
                 f"職位：{job_title}\n部門：{department}\n核心條件：{requirements}\n"
                 "請包含：1. 崗位職責 2. 入職要求（含澳門相關安全證照） 3. 福利待遇亮點 4. 5 題實務面試問題。"
             )
-            resp = self.llm.chat(
-                system_prompt="你是資深澳門工程及物業行業人力資源顧問，請輸出清晰、可直接發布的繁體中文內容。",
-                user_prompt=prompt,
-            )
-            if resp and resp.strip():
-                return resp.strip()
+            try:
+                resp = self.llm.complete_text(
+                    system_prompt="你是資深澳門工程及物業行業人力資源顧問，請輸出清晰、可直接發布的繁體中文內容。",
+                    user_prompt=prompt,
+                )
+                if resp and resp.strip():
+                    return resp.strip()
+            except Exception:
+                pass
 
         return (
             f"【職位說明書（草稿－待主管確認）】\n"
@@ -536,17 +551,17 @@ td:nth-child(1),td:nth-child(2),td:nth-child(3){{text-align:left;}}
                 f"未明確提及：{', '.join(missing[:5])}" if missing else "核心條件均已覆蓋"
             )
 
-            if self.config.is_live_llm:
+            if self.config.is_live_llm or self.llm._raw_caller is not None:
                 prompt = (
                     f"請評估以下應徵者是否符合澳門工程公司「{job_title}」要求（條件：{requirements}）。\n"
                     f"請僅以 JSON 回覆：{{\"score\": 0-100數字, \"highlights\": \"1句亮點\", \"risks\": \"1句風險或待確認項\"}}\n"
                     f"履歷內容：\n{text[:2500]}"
                 )
-                raw = self.llm.chat(
-                    system_prompt="你是專業 HR 篩選助手，只輸出合法 JSON。",
-                    user_prompt=prompt,
-                )
                 try:
+                    raw = self.llm.complete_text(
+                        system_prompt="你是專業 HR 篩選助手，只輸出合法 JSON。",
+                        user_prompt=prompt,
+                    )
                     m_json = re.search(r"\{.*\}", raw, re.DOTALL)
                     if m_json:
                         parsed = json.loads(m_json.group(0))

@@ -273,7 +273,11 @@ class KnowledgeBaseView(BaseModuleView):
     def import_folder_into_kb(self, folder_path: Path | str) -> None:
         """Scan a folder recursively and automatically index all supported documents into the KB."""
         folder = Path(folder_path)
-        supported, skipped = self.service.collect_supported_files(folder)
+        try:
+            supported, skipped = self.service.collect_supported_files(folder)
+        except Exception as exc:
+            show_friendly_error(self, "無法掃描資料夾", str(exc))
+            return
         if not supported:
             show_friendly_error(
                 self,
@@ -405,6 +409,8 @@ class KnowledgeBaseView(BaseModuleView):
     def _on_clear_kb(self) -> None:
         if QMessageBox.question(self, "確認清空", "確定要清除目前所有已索引的知識庫文件嗎？") == QMessageBox.StandardButton.Yes:
             self.service.db.clear_kb()
+            self._last_answer = None
+            self.meta_label.setText("檢索狀態：待提問")
             self.refresh_doc_table()
             self.answer_browser.clear()
             self.cite_table.setRowCount(0)

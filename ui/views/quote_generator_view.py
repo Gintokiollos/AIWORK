@@ -607,6 +607,8 @@ class QuoteGeneratorView(BaseModuleView):
             return
         self.raw_items[row]["sku_or_name"] = sku
         self.raw_items[row]["notes"] = "人工替換品項"
+        for stale_key in ("manual_price", "is_custom", "unit_price", "unit"):
+            self.raw_items[row].pop(stale_key, None)
         self._recalculate()
         self.status_message.emit(f"已將第 {row + 1} 列替換為價目表品項 {sku}。")
 
@@ -689,7 +691,7 @@ class QuoteGeneratorView(BaseModuleView):
         txt = item.text().strip()
         if col == 2:
             try:
-                self.raw_items[row]["qty"] = int(txt)
+                self.raw_items[row]["qty"] = int(txt.replace(",", ""))
             except ValueError:
                 self.raw_items[row]["qty"] = 0
         elif col == 4:
@@ -738,13 +740,17 @@ class QuoteGeneratorView(BaseModuleView):
     def _on_export_done(self, paths: tuple[Path, Path]) -> None:
         html_p, xlsx_p = paths
         self._last_output_path = xlsx_p
-        cur = self.current_draft.currency if self.current_draft else self.service.config.default_currency
-        self.status_message.emit(f"已匯出報價單 {self.current_draft.quote_no}。")
+        draft = self.current_draft
+        cur = draft.currency if draft else self.service.config.default_currency
+        q_no = draft.quote_no if draft else xlsx_p.stem
+        status = draft.status if draft else "報價草稿"
+        grand = draft.grand_total if draft else 0.0
+        self.status_message.emit(f"已匯出報價單 {q_no}。")
         show_export_success_dialog(
             self,
             "報價單匯出完成",
-            f"報價單號：{self.current_draft.quote_no}（{self.current_draft.status}）\n"
-            f"應付總金額（含稅）：{cur} {self.current_draft.grand_total:,.2f}\n"
+            f"報價單號：{q_no}（{status}）\n"
+            f"應付總金額（含稅）：{cur} {grand:,.2f}\n"
             f"Excel：{xlsx_p}\n客戶版網頁預覽：{html_p}",
             primary_file=xlsx_p,
             preview_file=html_p,

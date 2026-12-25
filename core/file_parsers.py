@@ -75,16 +75,20 @@ def convert_legacy_doc_to_docx(doc_path: Path | str, out_dir: Path | str) -> Opt
     src = Path(doc_path).resolve()
     dst_dir = Path(out_dir).resolve()
     dst_dir.mkdir(parents=True, exist_ok=True)
-    if not src.exists():
+    if not src.exists() or not src.is_file():
         return None
 
     target = dst_dir / f"{src.stem}.docx"
 
-    # 1. If a .docx (ZIP/OOXML) was simply renamed to .doc, copy directly
+    # 1. If a valid .docx (ZIP/OOXML containing word/document.xml) was simply renamed to .doc, copy directly
     try:
-        if src.read_bytes()[:4] == b"PK\x03\x04":
-            shutil.copy2(src, target)
-            return target
+        import zipfile
+
+        if zipfile.is_zipfile(src):
+            with zipfile.ZipFile(src, "r") as zf:
+                if "word/document.xml" in zf.namelist():
+                    shutil.copy2(src, target)
+                    return target
     except Exception:
         pass
 
@@ -305,7 +309,7 @@ def parse_document(
             return ParsedDocument(p, p.name, ext, text.strip(), sections, warning=warn)
 
         if ext == ".csv":
-            raw_text = read_text_with_fallback(p)
+            raw_text = read_text_with_fallback(p).replace("\x00", "")
             if not raw_text.strip():
                 return ParsedDocument(p, p.name, ext, "", [], warning="CSV 檔案為空")
             reader = csv.reader(io.StringIO(raw_text))

@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0F2A4A">
+<link rel="manifest" href="/manifest.json">
+<title>AIWORK 手機工作台</title>
+<style>
+  :root { --brand:#0F2A4A; --accent:#2563EB; --teal:#0D9488; --bg:#F1F5F9; --card:#FFFFFF; --text:#1E293B; --muted:#64748B; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; font-family:-apple-system,"Microsoft JhengHei","PingFang TC",sans-serif; background:var(--bg); color:var(--text); padding-bottom:76px; }
+  header { background:var(--brand); color:#fff; padding:14px 16px; position:sticky; top:0; z-index:10; box-shadow:0 2px 10px rgba(0,0,0,0.15); display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  header h1 { margin:0; font-size:17px; }
+  header .sub { font-size:12px; color:#DBEAFE; margin-top:2px; }
+  .unbind-btn { background:rgba(255,255,255,0.18); color:#fff; border:none; border-radius:8px; padding:6px 10px; font-size:12px; font-weight:700; flex:0 0 auto; cursor:pointer; }
+  main { padding:14px; max-width:560px; margin:0 auto; }
+  .bind-wrap { min-height:82vh; display:flex; align-items:center; justify-content:center; padding:20px; }
+  .bind-card { width:100%; max-width:400px; background:#fff; border-radius:18px; padding:28px 24px; box-shadow:0 10px 30px rgba(15,42,74,0.12); text-align:center; }
+  .bind-card h2 { margin:0 0 8px; color:var(--brand); font-size:22px; }
+  .bind-card p { margin:0 0 20px; color:var(--muted); font-size:14px; line-height:1.6; }
+  .code-input { width:100%; text-align:center; font-size:22px; font-weight:800; letter-spacing:3px; text-transform:uppercase; padding:14px; border:2px solid #CBD5E1; border-radius:12px; margin-bottom:14px; }
+  .card { background:var(--card); border-radius:14px; padding:16px; margin-bottom:14px; box-shadow:0 2px 8px rgba(15,42,74,0.06); }
+  .row-top { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; }
+  .title { font-size:16px; font-weight:800; color:var(--brand); }
+  .badge { font-size:12px; font-weight:700; padding:3px 10px; border-radius:999px; background:#E2E8F0; color:#334155; white-space:nowrap; }
+  .badge.ok { background:#DCFCE7; color:#166534; }
+  .badge.wait { background:#FEF3C7; color:#92400E; }
+  .badge.run { background:#DBEAFE; color:#1D4ED8; }
+  .badge.bad { background:#FEE2E2; color:#991B1B; }
+  .meta { font-size:13.5px; color:var(--muted); margin:4px 0; line-height:1.5; }
+  .photos { display:flex; gap:10px; margin:10px 0; }
+  .photos img { width:48%; height:110px; object-fit:cover; border-radius:10px; border:1px solid #CBD5E1; }
+  .btn-row { display:flex; gap:10px; margin-top:12px; }
+  button { flex:1; border:none; border-radius:10px; padding:12px 10px; font-size:15px; font-weight:700; text-align:center; cursor:pointer; }
+  .btn-primary { background:var(--accent); color:#fff; }
+  .btn-teal { background:var(--teal); color:#fff; }
+  .btn-light { background:#E2E8F0; color:var(--brand); }
+  input[type="text"], input[type="date"], input[type="number"], select, textarea {
+    width:100%; padding:11px 12px; border:1.5px solid #CBD5E1; border-radius:10px; font-size:15px; margin:6px 0 12px; background:#fff;
+  }
+  label { font-size:13.5px; font-weight:700; color:var(--brand); }
+  .filter-bar { display:flex; gap:8px; margin-bottom:12px; }
+  .filter-bar input { margin:0; }
+  nav { position:fixed; bottom:0; left:0; right:0; background:#fff; border-top:1px solid #E2E8F0; display:flex; height:64px; z-index:20; }
+  nav button { flex:1; background:transparent; color:var(--muted); border-radius:0; font-size:12.5px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; padding:6px; }
+  nav button.active { color:var(--accent); font-weight:800; }
+  .toast { position:fixed; top:74px; left:50%; transform:translateX(-50%); background:#0F172A; color:#fff; padding:10px 18px; border-radius:999px; font-size:14px; display:none; z-index:50; box-shadow:0 6px 20px rgba(0,0,0,0.25); }
+  .hidden { display:none !important; }
+  .empty { text-align:center; color:var(--muted); padding:28px 12px; }
+</style>
+</head>
+<body>
+<div id="toast" class="toast"></div>
+
+<!-- Step 0: Company Binding Code Screen -->
+<div id="bindScreen" class="bind-wrap">
+  <div class="bind-card">
+    <div style="font-size:40px;margin-bottom:8px;">🏢</div>
+    <h2>綁定您的公司</h2>
+    <p>請輸入主管電腦上顯示的<strong>公司綁定碼</strong>，手機畫面將自動切換為貴司專屬排版與功能。</p>
+    <input id="bindCodeInput" class="code-input" placeholder="例如：AIWORK88" autocomplete="off">
+    <button class="btn-primary" style="width:100%;padding:14px;font-size:16px;" onclick="doBind()">確認綁定並進入</button>
+    <div id="bindErr" style="color:#DC2626;font-size:13.5px;margin-top:10px;"></div>
+  </div>
+</div>
+
+<!-- Main Adaptive App Shell -->
+<div id="appShell" class="hidden">
+  <header>
+    <div>
+      <h1 id="hdrTitle">AIWORK 手機工作台</h1>
+      <div class="sub" id="hdrSub">同 Wi-Fi 即時連線中</div>
+    </div>
+    <button class="unbind-btn" onclick="unbindCompany()">切換公司</button>
+  </header>
+
+  <main>
+    <!-- Tab: Cleaning / Field Dispatch -->
+    <section id="tab_dispatch" class="hidden">
+      <div class="filter-bar">
+        <input type="text" id="staffFilter" placeholder="輸入自己姓名篩選派班…" oninput="renderTasks()">
+        <button class="btn-light" style="flex:0 0 74px;" onclick="loadAll()">刷新</button>
+      </div>
+      <div id="taskList"></div>
+    </section>
+
+    <!-- Tab: Engineering / Property Site Inspection Report -->
+    <section id="tab_inspect" class="hidden">
+      <div class="card">
+        <div class="title" style="margin-bottom:10px;">🏗️ 工地現場巡查與照片回報</div>
+        <label>工地／大樓名稱</label>
+        <input type="text" id="insSite" placeholder="例如：政府辦公大樓 B 棟機房">
+        <label>巡查人員</label>
+        <input type="text" id="insReporter" placeholder="輸入您的姓名">
+        <label>現場狀況／異常說明</label>
+        <textarea id="insDesc" rows="2" placeholder="例如：3 樓冷氣主機冷凝水滴漏，需安排維修"></textarea>
+        <button class="btn-primary" style="width:100%;" onclick="triggerInspectPhoto()">📷 拍攝現場照片並即時回傳主管</button>
+      </div>
+    </section>
+
+    <!-- Tab: Safety / Blue Card Cert Alerts -->
+    <section id="tab_certs" class="hidden">
+      <div class="card">
+        <div class="title" style="margin-bottom:8px;">🪪 職安卡／藍卡到期提醒（60 天內）</div>
+        <div id="certList"></div>
+      </div>
+    </section>
+
+    <!-- Tab: Quick Leave Application -->
+    <section id="tab_leave" class="hidden">
+      <div class="card">
+        <div class="title" style="margin-bottom:10px;">🗓️ 提交員工請假申請</div>
+        <label>員工姓名</label>
+        <select id="lvEmpSelect"></select>
+        <input type="text" id="lvEmpCustom" placeholder="若不在清單，請直接輸入姓名">
+        <label>假別</label>
+        <select id="lvType"><option>年假</option><option>病假</option><option>事假</option><option>補假</option></select>
+        <label>開始日期</label>
+        <input type="date" id="lvStart">
+        <label>結束日期</label>
+        <input type="date" id="lvEnd">
+        <label>請假天數</label>
+        <input type="number" id="lvDays" value="1" step="0.5" min="0.5">
+        <label>請假事由</label>
+        <textarea id="lvReason" rows="2" placeholder="請簡述請假事由"></textarea>
+        <button class="btn-primary" style="width:100%;" onclick="submitLeave()">提交請假給主管審批</button>
+      </div>
+      <div class="card">
+        <div class="title" style="margin-bottom:8px;">最近請假審批進度</div>
+        <div id="leaveList"></div>
+      </div>
+    </section>
+  </main>
+
+  <nav id="bottomNav"></nav>
+</div>
+
+<input type="file" id="cameraInput" accept="image/*" capture="environment" class="hidden" onchange="onPhotoSelected(event)">
+
+<script>
+const TAB_META = {
+  dispatch: { icon: '📷', label: '派班打卡' },
+  inspect:  { icon: '🏗️', label: '現場巡查' },
+  certs:    { icon: '🪪', label: '證照提醒' },
+  leave:    { icon: '🗓️', label: '請假申請' },
+};
+
+let activeProfile = null;
+let allTasks = [];
+let pendingUpload = null;
+
+function escHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safePhotoUrl(u) {
+  const s = String(u == null ? '' : u).trim();
+  if (!s) return '';
+  if (s.startsWith('/') || /^https?:\/\//i.test(s) || /^data:image\//i.test(s)) {
+    return escHtml(s);
+  }
+  return '';
+}
+
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.style.display = 'block';
+  setTimeout(() => { t.style.display = 'none'; }, 2600);
+}
+
+function badgeClass(st) {
+  if (st === '已驗收通過' || st === '已批准') return 'ok';
+  if (st === '待驗收' || st === '待審批' || st === '即將到期') return 'wait';
+  if (st === '進行中') return 'run';
+  if (st === '退回重做' || st === '已駁回' || st === '已過期') return 'bad';
+  return '';
+}
+
+function applyCompanyProfile(prof) {
+  activeProfile = prof;
+  const theme = prof.theme || {};
+  document.documentElement.style.setProperty('--brand', theme.brand_color || '#0F2A4A');
+  document.documentElement.style.setProperty('--accent', theme.accent_color || '#2563EB');
+  document.getElementById('hdrTitle').textContent = prof.company_name || 'AIWORK 手機工作台';
+  document.getElementById('hdrSub').textContent = `${prof.industry_label || ''} · ${theme.subtitle || ''}`;
+
+  const validKeys = Object.keys(TAB_META);
+  const rawTabs = (theme.tabs && theme.tabs.length) ? theme.tabs : ['dispatch', 'leave'];
+  const tabs = rawTabs.filter(k => validKeys.includes(k));
+  if (!tabs.length) tabs.push('leave');
+  const nav = document.getElementById('bottomNav');
+  nav.innerHTML = tabs.map(k => {
+    const m = TAB_META[k];
+    const safeKey = escHtml(k);
+    return `<button id="nav_${safeKey}" onclick="switchTab('${safeKey}')"><span>${escHtml(m.icon)}</span><span>${escHtml(m.label)}</span></button>`;
+  }).join('');
+
+  document.getElementById('bindScreen').classList.add('hidden');
+  document.getElementById('appShell').classList.remove('hidden');
+  switchTab(tabs[0]);
+  loadAll();
+}
+
+async function doBind(savedCode) {
+  const code = (savedCode || document.getElementById('bindCodeInput').value || '').trim().toUpperCase();
+  const errEl = document.getElementById('bindErr');
+  errEl.textContent = '';
+  if (!code) { errEl.textContent = '請先輸入公司綁定碼'; return false; }
+  try {
+    const res = await fetch('/api/v1/bind', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code })
+    });
+    const j = await res.json();
+    if (res.ok && j.ok) {
+      localStorage.setItem('aiwork_bind_code', code);
+      applyCompanyProfile(j);
+      if (!savedCode) showToast('✅ 已成功綁定：' + j.company_name);
+      return true;
+    } else {
+      localStorage.removeItem('aiwork_bind_code');
+      errEl.textContent = j.error || '綁定碼不正確';
+      return false;
+    }
+  } catch (e) {
+    errEl.textContent = '無法連線主管電腦，請確認連接同一 Wi-Fi';
+    return false;
+  }
+}
+
+function unbindCompany() {
+  localStorage.removeItem('aiwork_bind_code');
+  document.getElementById('appShell').classList.add('hidden');
+  document.getElementById('bindScreen').classList.remove('hidden');
+  document.getElementById('bindCodeInput').value = '';
+}
+
+function switchTab(tab) {
+  const knownTabs = ['dispatch', 'inspect', 'certs', 'leave'];
+  if (!knownTabs.includes(tab)) return;
+  knownTabs.forEach(k => {
+    document.getElementById('tab_' + k).classList.toggle('hidden', k !== tab);
+    const btn = document.getElementById('nav_' + k);
+    if (btn) btn.classList.toggle('active', k === tab);
+  });
+  if (tab === 'leave') loadLeaves();
+  if (tab === 'certs') loadCerts();
+}
+
+function triggerPhoto(taskId, kind) {
+  pendingUpload = { mode: 'checkin', taskId, kind };
+  const inp = document.getElementById('cameraInput');
+  inp.value = '';
+  inp.click();
+}
+
+function triggerInspectPhoto() {
+  const site = (document.getElementById('insSite').value || '').trim();
+  if (!site) { showToast('請先填寫工地／大樓名稱'); return; }
+  pendingUpload = { mode: 'inspect' };
+  const inp = document.getElementById('cameraInput');
+  inp.value = '';
+  inp.click();
+}
+
+function onPhotoSelected(ev) {
+  const file = ev.target.files && ev.target.files[0];
+  if (!file || !pendingUpload) return;
+  const ctx = pendingUpload;
+  showToast('正在壓縮並上傳照片…');
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onerror = () => { showToast('無法讀取照片檔案，請重新拍攝或選擇圖片'); };
+    img.onload = async () => {
+      if (!img.width || img.width <= 0 || !img.height || img.height <= 0) {
+        showToast('圖片尺寸無效，請重新拍攝');
+        return;
+      }
+      const scale = Math.min(1, 1280 / img.width);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+      try {
+        if (ctx.mode === 'inspect') {
+          const res = await fetch('/api/v1/field_report', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              site_name: document.getElementById('insSite').value,
+              reporter: document.getElementById('insReporter').value || '現場工程師',
+              description: document.getElementById('insDesc').value,
+              photo_base64: dataUrl
+            })
+          });
+          const j = await res.json();
+          if (res.ok && j.ok) {
+            showToast('✅ 現場巡查照片已回傳主管！');
+            document.getElementById('insDesc').value = '';
+          } else {
+            showToast(j.error || '上傳失敗，請重試');
+          }
+        } else {
+          const res = await fetch('/api/v1/checkin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ task_id: ctx.taskId, kind: ctx.kind, photo_base64: dataUrl, ext: '.jpg', note: '員工手機 Wi-Fi 現場拍照打卡' })
+          });
+          const j = await res.json();
+          if (res.ok && j.ok) {
+            showToast(ctx.kind === 'checkin' ? '✅ 到場打卡成功！' : '✅ 完工照片已傳送待主管驗收！');
+            loadAll();
+          } else {
+            showToast(j.error || '打卡上傳失敗，請重試');
+          }
+        }
+      } catch (e) { showToast('連線中斷，請確認與電腦在同一 Wi-Fi'); }
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function renderTasks() {
+  const q = (document.getElementById('staffFilter').value || '').trim().toLowerCase();
+  const list = allTasks.filter(t => !q || (t.assignee_name || '').toLowerCase().includes(q) || (t.site_name || '').toLowerCase().includes(q));
+  const host = document.getElementById('taskList');
+  if (!list.length) { host.innerHTML = '<div class="empty">目前沒有派班任務</div>'; return; }
+  host.innerHTML = list.map(t => {
+    const inUrl = safePhotoUrl(t.checkin_photo_url);
+    const outUrl = safePhotoUrl(t.checkout_photo_url);
+    const imgs = (inUrl || outUrl) ? `
+      <div class="photos">
+        ${inUrl ? `<img src="${inUrl}" alt="到場照">` : ''}
+        ${outUrl ? `<img src="${outUrl}" alt="完工照">` : ''}
+      </div>` : '';
+    return `
+      <div class="card">
+        <div class="row-top"><div class="title">#${Number(t.task_id)} ${escHtml(t.site_name)}</div><span class="badge ${badgeClass(t.status)}">${escHtml(t.status)}</span></div>
+        <div class="meta">📅 ${escHtml(t.task_date)} ${escHtml(t.time_slot)} ｜ 👤 ${escHtml(t.assignee_name)}</div>
+        <div class="meta">🧹 ${escHtml(t.service_item)}</div>
+        <div class="meta">⏱️ 到場：${escHtml(t.checkin_time || '未打卡')} ｜ 完工：${escHtml(t.checkout_time || '未打卡')}</div>
+        ${imgs}
+        <div class="btn-row">
+          <button class="btn-primary" onclick="triggerPhoto(${Number(t.task_id)}, 'checkin')">📷 到場拍照</button>
+          <button class="btn-teal" onclick="triggerPhoto(${Number(t.task_id)}, 'checkout')">📷 完工上傳</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+async function loadAll() {
+  try {
+    const [dRes, eRes] = await Promise.all([fetch('/api/v1/dispatches'), fetch('/api/v1/employees')]);
+    allTasks = ((await dRes.json()).tasks) || [];
+    renderTasks();
+    const emps = ((await eRes.json()).employees) || [];
+    document.getElementById('lvEmpSelect').innerHTML =
+      '<option value="">-- 選擇員工 --</option>' +
+      emps.map(e => {
+        const eid = escHtml(e.emp_id || '');
+        const ename = escHtml(e.name || '');
+        const edept = escHtml(e.department || '未分部門');
+        return `<option value="${eid}|${ename}">${ename}（${edept}）</option>`;
+      }).join('');
+  } catch (e) {}
+}
+
+async function loadCerts() {
+  try {
+    const j = await (await fetch('/api/v1/certs')).json();
+    const rows = j.alerts || [];
+    document.getElementById('certList').innerHTML = rows.length ? rows.map(a => `
+      <div style="padding:10px 0;border-bottom:1px solid #F1F5F9;display:flex;justify-content:space-between;align-items:center;">
+        <div><strong>${escHtml(a.emp_name)}</strong> · ${escHtml(a.cert_type)}<br><small style="color:#64748B;">到期日：${escHtml(a.expiry_date)}</small></div>
+        <span class="badge ${badgeClass(a.level)}">${a.days_left < 0 ? '已過期' : '剩 ' + Number(a.days_left) + ' 天'}</span>
+      </div>`).join('') : '<div class="empty">目前 60 天內無即將到期的證照</div>';
+  } catch (e) {}
+}
+
+async function loadLeaves() {
+  try {
+    const rows = ((await (await fetch('/api/v1/leaves')).json()).leaves) || [];
+    document.getElementById('leaveList').innerHTML = rows.length ? rows.slice(0, 12).map(lv => `
+      <div style="padding:8px 0;border-bottom:1px solid #F1F5F9;display:flex;justify-content:space-between;align-items:center;">
+        <div><strong>${escHtml(lv.emp_name)}</strong> · ${escHtml(lv.leave_type)} (${Number(lv.days)}天)<br><small style="color:#64748B;">${escHtml(lv.start_date)} ~ ${escHtml(lv.end_date)}</small></div>
+        <span class="badge ${badgeClass(lv.status)}">${escHtml(lv.status)}</span>
+      </div>`).join('') : '<div class="empty">尚無請假紀錄</div>';
+  } catch (e) {}
+}
+
+async function submitLeave() {
+  const selVal = document.getElementById('lvEmpSelect').value;
+  let emp_id = 'MOBILE', emp_name = (document.getElementById('lvEmpCustom').value || '').trim();
+  const sepIdx = selVal ? selVal.indexOf('|') : -1;
+  if (sepIdx >= 0) {
+    emp_id = selVal.slice(0, sepIdx);
+    emp_name = selVal.slice(sepIdx + 1);
+  }
+  if (!emp_name) { showToast('請先選擇或輸入員工姓名'); return; }
+  const days = parseFloat(document.getElementById('lvDays').value || '1');
+  if (!Number.isFinite(days) || days <= 0) { showToast('請輸入大於 0 的請假天數'); return; }
+  try {
+    const res = await fetch('/api/v1/leaves', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        emp_id, emp_name,
+        leave_type: document.getElementById('lvType').value,
+        start_date: document.getElementById('lvStart').value,
+        end_date: document.getElementById('lvEnd').value,
+        days,
+        reason: document.getElementById('lvReason').value
+      })
+    });
+    const j = await res.json();
+    if (res.ok && j.ok) {
+      showToast('✅ 請假已送出，等待主管審批！');
+      document.getElementById('lvReason').value = '';
+      loadLeaves();
+    } else {
+      showToast(j.error || '提交請假失敗，請重試');
+    }
+  } catch (e) {
+    showToast('連線中斷，請確認與電腦在同一 Wi-Fi');
+  }
+}
+
+const todayStr = new Date().toISOString().slice(0, 10);
+document.getElementById('lvStart').value = todayStr;
+document.getElementById('lvEnd').value = todayStr;
+const urlParams = new URLSearchParams(window.location.search);
+const qsCode = (urlParams.get('code') || '').trim().toUpperCase();
+const qsTab = (urlParams.get('tab') || '').trim();
+const saved = qsCode || localStorage.getItem('aiwork_bind_code');
+if (saved) {
+  doBind(saved).then((ok) => { if (ok && qsTab) switchTab(qsTab); });
+}
+</script>
+</body>
+</html>

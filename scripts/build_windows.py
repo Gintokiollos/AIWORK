@@ -113,6 +113,8 @@ def main() -> int:
         "certifi",
         "--collect-data",
         "docx",
+        "--add-data",
+        f"{ROOT / 'ui' / 'mobile_web'};ui/mobile_web",
         # Trim unused giant modules to keep startup fast and release zip smaller
         "--exclude-module",
         "tkinter",

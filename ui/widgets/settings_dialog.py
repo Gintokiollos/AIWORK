@@ -103,7 +103,11 @@ class SettingsDialog(QDialog):
         self.web_search_check = QCheckBox("預設允許「搜尋報表」聯網搜尋外網")
         self.web_search_check.setChecked(config.enable_web_search)
 
+        self.bind_code_edit = QLineEdit(config.company_bind_code)
+        self.bind_code_edit.setPlaceholderText("例如：CLEAN88 或 ENG2026（員工手機端輸入此碼即自動切換公司排版）")
+
         comp_form.addRow("公司抬頭名稱：", self.company_edit)
+        comp_form.addRow("手機端公司綁定碼：", self.bind_code_edit)
         comp_form.addRow("報價單預設幣別：", self.currency_combo)
         comp_form.addRow("報價單預設稅率：", self.tax_spin)
         comp_form.addRow("外網搜尋權限：", self.web_search_check)
@@ -362,9 +366,12 @@ class SettingsDialog(QDialog):
         cfg.default_tax_rate = round(float(self.tax_spin.value()) / 100.0, 4)
         cfg.enable_web_search = self.web_search_check.isChecked()
         cfg.industry_profile = str(self.profile_combo.currentData() or "full")
-        cfg.enabled_modules = ",".join(
-            k for k, cb in self.module_checks.items() if cb.isChecked()
-        )
+        cfg.company_bind_code = self.bind_code_edit.text().strip().upper() or "AIWORK88"
+        checked_mods = [k for k, cb in self.module_checks.items() if cb.isChecked()]
+        if cfg.industry_profile == "custom" and not checked_mods:
+            cfg.enabled_modules = "home"
+        else:
+            cfg.enabled_modules = ",".join(checked_mods)
         cfg.sync_server_url = self.sync_url_edit.text().strip()
         cfg.sync_api_token = self.sync_token_edit.text().strip()
         cfg.update_repo = self.update_repo_edit.text().strip() or cfg.update_repo

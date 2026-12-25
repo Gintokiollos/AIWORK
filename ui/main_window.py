@@ -481,6 +481,9 @@ class MainWindow(QMainWindow):
         """Select a module cleanly by its stack index (0..len(module_entries)-1)."""
         row = self._stack_to_sidebar_row.get(stack_index)
         if row is not None:
+            item = self.sidebar.item(row)
+            if item is not None and item.isHidden() and stack_index != 0:
+                return
             self.sidebar.setCurrentRow(row)
 
     def _on_sidebar_changed(self, row: int) -> None:
@@ -493,11 +496,11 @@ class MainWindow(QMainWindow):
         if target == "header":
             return
         if target == "settings":
-            prev_stack = self.stack.currentIndex()
             self.open_settings_dialog()
-            prev_row = self._stack_to_sidebar_row.get(prev_stack, 0)
+            cur_stack = self.stack.currentIndex()
+            cur_row = self._stack_to_sidebar_row.get(cur_stack, 0)
             self.sidebar.blockSignals(True)
-            self.sidebar.setCurrentRow(prev_row)
+            self.sidebar.setCurrentRow(cur_row)
             self.sidebar.blockSignals(False)
             self._refresh_icons()
             return
@@ -579,6 +582,8 @@ class MainWindow(QMainWindow):
             if upd_w and upd_w.isRunning():
                 upd_w.request_cancel()
                 upd_w.wait(1500)
+        if hasattr(self, "dispatch_view") and hasattr(self.dispatch_view, "stop_lan_server"):
+            self.dispatch_view.stop_lan_server()
         for _, view in self.module_entries:
             view.stop_active_worker(1500)
         wait_for_orphan_probe_workers(5000)

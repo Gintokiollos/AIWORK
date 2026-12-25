@@ -199,9 +199,16 @@ class _LeaveDialog(QDialog):
         lay.addLayout(form)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        btns.accepted.connect(self.accept)
+        btns.accepted.connect(self._validate_accept)
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
+
+    def _validate_accept(self) -> None:
+        data = self.emp_combo.currentData()
+        if not data or not data[0]:
+            show_friendly_error(self, "無可用在職員工", "請先新增在職員工後再提交請假申請。")
+            return
+        self.accept()
 
     def get_data(self) -> dict:
         data = self.emp_combo.currentData() or ("", "")
@@ -627,7 +634,10 @@ class HRView(BaseModuleView):
         if row < 0:
             show_friendly_error(self, "未選取員工", "請先在表格中點選一位員工。")
             return
-        emp = self.emp_table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+        item = self.emp_table.item(row, 0)
+        if item is None:
+            return
+        emp = item.data(Qt.ItemDataRole.UserRole)
         dlg = _EmployeeDialog(emp=emp, parent=self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.service.db.upsert_hr_employee(dlg.get_data())
@@ -638,7 +648,10 @@ class HRView(BaseModuleView):
         row = self.emp_table.currentRow()
         if row < 0:
             return
-        emp = self.emp_table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+        item = self.emp_table.item(row, 0)
+        if item is None:
+            return
+        emp = item.data(Qt.ItemDataRole.UserRole)
         if QMessageBox.question(
             self, "確認刪除", f"確定要刪除員工「{emp['name']} ({emp['emp_id']})」嗎？"
         ) == QMessageBox.StandardButton.Yes:
@@ -650,7 +663,11 @@ class HRView(BaseModuleView):
         path, _ = QFileDialog.getOpenFileName(self, "匯入員工名冊 CSV", "", "CSV 檔案 (*.csv)")
         if not path:
             return
-        cnt = self.service.import_employees_csv(Path(path))
+        try:
+            cnt = self.service.import_employees_csv(Path(path))
+        except Exception as exc:
+            show_friendly_error(self, "匯入員工名冊失敗", str(exc))
+            return
         self.on_refresh()
         self.status_message.emit(f"已從 CSV 匯入 {cnt} 名員工。")
 
@@ -661,9 +678,9 @@ class HRView(BaseModuleView):
         show_export_success_dialog(self, "匯出成功", f"已匯出員工名冊至：\n{out}", out)
 
     def _on_new_leave(self) -> None:
-        emps = self.service.db.list_hr_employees()
+        emps = [e for e in self.service.db.list_hr_employees() if e.get("status") != "離職"]
         if not emps:
-            show_friendly_error(self, "尚無員工資料", "請先在「員工名冊」新增員工或載入範例資料。")
+            show_friendly_error(self, "尚無在職員工資料", "請先在「員工名冊」新增在職員工或載入範例資料。")
             return
         dlg = _LeaveDialog(emps, parent=self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
@@ -676,7 +693,10 @@ class HRView(BaseModuleView):
         if row < 0:
             show_friendly_error(self, "未選取請假單", "請先點選一筆請假紀錄。")
             return
-        leave_id = int(self.leave_table.item(row, 0).data(Qt.ItemDataRole.UserRole))
+        item = self.leave_table.item(row, 0)
+        if item is None:
+            return
+        leave_id = int(item.data(Qt.ItemDataRole.UserRole))
         self.service.db.update_hr_leave_status(leave_id, status)
         self.on_refresh()
         self.status_message.emit(f"請假單 #{leave_id} 已標記為「{status}」。")
@@ -798,7 +818,10 @@ class HRView(BaseModuleView):
         row = self.cand_table.currentRow()
         if row < 0:
             return
-        cid = int(self.cand_table.item(row, 0).data(Qt.ItemDataRole.UserRole))
+        item = self.cand_table.item(row, 0)
+        if item is None:
+            return
+        cid = int(item.data(Qt.ItemDataRole.UserRole))
         self.service.db.update_hr_candidate_status(cid, status)
         self.on_refresh()
         self.status_message.emit(f"已更新候選人狀態為「{status}」。")

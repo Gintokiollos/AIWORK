@@ -36,6 +36,8 @@ class WorkbenchDB:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute("PRAGMA busy_timeout = 30000;")
+        conn.execute("PRAGMA synchronous = NORMAL;")
         try:
             yield conn
             conn.commit()
@@ -47,6 +49,10 @@ class WorkbenchDB:
 
     def init_schema(self) -> None:
         with self.connect() as conn:
+            try:
+                conn.execute("PRAGMA journal_mode = WAL;")
+            except sqlite3.OperationalError:
+                pass
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS products (
@@ -288,10 +294,10 @@ class WorkbenchDB:
                     quote["quote_no"],
                     quote.get("customer_name", ""),
                     quote.get("status", "報價草稿－待審核"),
-                    float(quote.get("subtotal", 0)),
-                    float(quote.get("discount_total", 0)),
-                    float(quote.get("tax_total", 0)),
-                    float(quote.get("grand_total", 0)),
+                    safe_float(quote.get("subtotal", 0), default=0.0),
+                    safe_float(quote.get("discount_total", 0), default=0.0),
+                    safe_float(quote.get("tax_total", 0), default=0.0),
+                    safe_float(quote.get("grand_total", 0), default=0.0),
                     quote.get("created_at", datetime.now().isoformat(timespec="seconds")),
                     quote.get("valid_until", ""),
                     json.dumps(quote.get("items", []), ensure_ascii=False),
@@ -648,7 +654,11 @@ class WorkbenchDB:
                         expiring_certs += 1
                 except ValueError:
                     pass
-        pending_leaves = sum(1 for lv in self.list_hr_leaves(300) if lv.get("status") == "待審批")
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM hr_leaves WHERE status = '待審批'"
+            ).fetchone()
+            pending_leaves = int(row["cnt"]) if row else 0
         return expiring_certs, pending_leaves
 
     # ---- Field Dispatch & Photo Check-in ----
@@ -693,7 +703,14 @@ class WorkbenchDB:
             ).fetchall()
             return [dict(r) for r in rows]
 
-    def update_field_dispatch(self, task_id: int, updates: Dict[str, Any]) -> None:
+    def get_field_dispatch(self, task_id: int) -> Optional[Dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM field_dispatches WHERE task_id = ?", (int(task_id),)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def update_field_dispatch(self, task_id: int, updates: Dict[str, Any]) -> int:
         allowed = {
             "task_date", "time_slot", "site_name", "site_address", "service_item",
             "assignee_name", "status", "checkin_time", "checkin_photo",
@@ -701,11 +718,12 @@ class WorkbenchDB:
         }
         pairs = [(k, v) for k, v in updates.items() if k in allowed]
         if not pairs:
-            return
+            return 0
         set_sql = ", ".join(f"{k} = ?" for k, _ in pairs)
         vals = [v for _, v in pairs] + [task_id]
         with self.connect() as conn:
-            conn.execute(f"UPDATE field_dispatches SET {set_sql} WHERE task_id = ?", vals)
+            cur = conn.execute(f"UPDATE field_dispatches SET {set_sql} WHERE task_id = ?", vals)
+            return int(cur.rowcount)
 
     def delete_field_dispatch(self, task_id: int) -> None:
         with self.connect() as conn:

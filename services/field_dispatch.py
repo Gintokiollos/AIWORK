@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import html
 import shutil
+import uuid
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -19,6 +20,7 @@ from core.config import AppConfig
 from core.db import WorkbenchDB
 from core.paths import get_data_dir
 from core.remote_sync import RemoteSyncClient, SyncResult
+from core.sanitize import clean_xml_text, is_safe_http_url
 
 
 class FieldDispatchService:
@@ -89,16 +91,22 @@ class FieldDispatchService:
         gps_note: str = "",
     ) -> Path:
         """Copy worker check-in/check-out photo into local data/checkins and stamp timestamp."""
+        if self.db.get_field_dispatch(task_id) is None:
+            raise ValueError(f"找不到派單 #{task_id}")
         src = Path(photo_path)
-        if not src.exists():
+        if not src.exists() or not src.is_file():
             raise FileNotFoundError(f"找不到照片檔案：{src}")
+        safe_kind = "checkout" if kind == "checkout" else "checkin"
+        ext = src.suffix.lower()
+        if ext not in (".jpg", ".jpeg", ".png", ".webp", ".bmp"):
+            ext = ".jpg"
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        dest = self._photo_storage_dir() / f"task{task_id}_{kind}_{stamp}{src.suffix.lower() or '.jpg'}"
+        dest = self._photo_storage_dir() / f"task{int(task_id)}_{safe_kind}_{stamp}_{uuid.uuid4().hex[:6]}{ext}"
         shutil.copy2(src, dest)
         now_txt = datetime.now().strftime("%Y-%m-%d %H:%M")
 
         updates: Dict[str, Any] = {}
-        if kind == "checkin":
+        if safe_kind == "checkin":
             updates["checkin_photo"] = str(dest)
             updates["checkin_time"] = now_txt
             updates["status"] = "進行中"
@@ -131,9 +139,17 @@ class FieldDispatchService:
     def pull_remote_checkins(self) -> SyncResult:
         res = self.sync_client.pull_mobile_checkins()
         if res.ok and res.mode == "remote" and isinstance(res.data, dict):
-            for item in res.data.get("checkins", []):
-                tid = item.get("task_id")
-                if not tid:
+            checkins = res.data.get("checkins")
+            if not isinstance(checkins, list):
+                return res
+            for item in checkins:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    tid = int(item.get("task_id") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if tid <= 0:
                     continue
                 updates: Dict[str, Any] = {"sync_state": "已從手機端同步"}
                 if item.get("checkin_type") == "checkout":
@@ -146,7 +162,7 @@ class FieldDispatchService:
                     updates["status"] = "進行中"
                 if item.get("note"):
                     updates["gps_note"] = str(item["note"])
-                self.db.update_field_dispatch(int(tid), updates)
+                self.db.update_field_dispatch(tid, updates)
         return res
 
     def export_completion_report(self, out_dir: Path) -> tuple[Path, Path]:
@@ -167,24 +183,49 @@ class FieldDispatchService:
         ])
         for t in tasks:
             ws.append([
-                t["task_id"], t["task_date"], t["time_slot"], t["site_name"],
-                t["service_item"], t["assignee_name"], t["status"],
-                t["checkin_time"], t["checkout_time"], t["gps_note"], t["supervisor_note"],
+                t["task_id"],
+                clean_xml_text(t["task_date"]),
+                clean_xml_text(t["time_slot"]),
+                clean_xml_text(t["site_name"]),
+                clean_xml_text(t["service_item"]),
+                clean_xml_text(t["assignee_name"]),
+                clean_xml_text(t["status"]),
+                clean_xml_text(t["checkin_time"]),
+                clean_xml_text(t["checkout_time"]),
+                clean_xml_text(t["gps_note"]),
+                clean_xml_text(t["supervisor_note"]),
             ])
         wb.save(str(xlsx_path))
+
+        def _render_photo_html(raw_path: Any) -> str:
+            val = str(raw_path or "").strip()
+            if not val:
+                return "未附照"
+            if is_safe_http_url(val):
+                return f'<img src="{html.escape(val, quote=True)}" width="120">'
+            if "\x00" in val:
+                return "未附照"
+            try:
+                p = Path(val)
+                if p.exists() and p.is_file():
+                    uri = f"file:///{p.resolve().as_posix()}"
+                    return f'<img src="{html.escape(uri, quote=True)}" width="120">'
+            except (OSError, ValueError):
+                pass
+            return "未附照"
 
         comp = html.escape(self.config.company_name or "企業外勤派班管理")
         rows_html = []
         for t in tasks:
-            p_in = f'<img src="file:///{Path(t["checkin_photo"]).resolve().as_posix()}" width="120">' if t.get("checkin_photo") and Path(t["checkin_photo"]).exists() else "未附照"
-            p_out = f'<img src="file:///{Path(t["checkout_photo"]).resolve().as_posix()}" width="120">' if t.get("checkout_photo") and Path(t["checkout_photo"]).exists() else "未附照"
+            p_in = _render_photo_html(t.get("checkin_photo"))
+            p_out = _render_photo_html(t.get("checkout_photo"))
             rows_html.append(
-                f"<tr><td>#{t['task_id']}</td><td>{html.escape(t['task_date'])}<br>{html.escape(t['time_slot'])}</td>"
-                f"<td><strong>{html.escape(t['site_name'])}</strong><br><small>{html.escape(t['service_item'])}</small></td>"
-                f"<td>{html.escape(t['assignee_name'])}</td><td>{html.escape(t['status'])}</td>"
-                f"<td>{html.escape(t['checkin_time'] or '-')}<br>{p_in}</td>"
-                f"<td>{html.escape(t['checkout_time'] or '-')}<br>{p_out}</td>"
-                f"<td>{html.escape(t['supervisor_note'] or '-')}</td></tr>"
+                f"<tr><td>#{t['task_id']}</td><td>{html.escape(str(t.get('task_date') or ''))}<br>{html.escape(str(t.get('time_slot') or ''))}</td>"
+                f"<td><strong>{html.escape(str(t.get('site_name') or ''))}</strong><br><small>{html.escape(str(t.get('service_item') or ''))}</small></td>"
+                f"<td>{html.escape(str(t.get('assignee_name') or ''))}</td><td>{html.escape(str(t.get('status') or ''))}</td>"
+                f"<td>{html.escape(str(t.get('checkin_time') or '-'))}<br>{p_in}</td>"
+                f"<td>{html.escape(str(t.get('checkout_time') or '-'))}<br>{p_out}</td>"
+                f"<td>{html.escape(str(t.get('supervisor_note') or '-'))}</td></tr>"
             )
         doc_html = f"""<!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="utf-8">
