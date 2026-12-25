@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIWORK 完整圖文使用教學網站（v1.0.9）</title>
+<style>
+  :root {
+    --navy:#0F2A4A; --blue:#2563EB; --teal:#0D9488; --red:#E11D48; --amber:#D97706;
+    --bg:#F4F7FB; --surface:#FFFFFF; --border:#E2E8F0; --text:#1E293B; --muted:#64748B;
+    --sidebar-w: 270px;
+  }
+  * { box-sizing:border-box; }
+  html { scroll-behavior:smooth; }
+  body { margin:0; font-family:"Microsoft JhengHei","PingFang TC",-apple-system,sans-serif; background:var(--bg); color:var(--text); line-height:1.75; }
+
+  /* Sidebar */
+  .sidebar {
+    position:fixed; top:0; left:0; bottom:0; width:var(--sidebar-w);
+    background:var(--navy); color:#E2E8F0; display:flex; flex-direction:column; z-index:30;
+    box-shadow:2px 0 18px rgba(15,42,74,0.14);
+  }
+  .brand { padding:20px 18px 14px; border-bottom:1px solid rgba(255,255,255,0.1); }
+  .brand h1 { margin:0; font-size:19px; color:#fff; letter-spacing:0.5px; }
+  .brand .ver { font-size:12px; color:#5EEAD4; font-weight:700; margin-top:2px; }
+  .search-wrap { padding:12px 14px; border-bottom:1px solid rgba(255,255,255,0.08); }
+  .search-wrap input {
+    width:100%; padding:9px 12px; border-radius:8px; border:1px solid rgba(255,255,255,0.2);
+    background:rgba(255,255,255,0.1); color:#fff; font-size:14px; outline:none;
+  }
+  .search-wrap input::placeholder { color:#94A3B8; }
+  .search-wrap input:focus { border-color:#5EEAD4; background:rgba(255,255,255,0.16); }
+  .nav-list { flex:1; overflow-y:auto; padding:10px 10px 24px; }
+  .nav-group { font-size:11px; font-weight:800; color:#94A3B8; text-transform:uppercase; padding:12px 10px 4px; letter-spacing:0.8px; }
+  .nav-list a {
+    display:block; padding:8px 12px; margin:2px 0; border-radius:8px; color:#CBD5E1;
+    text-decoration:none; font-size:14px; font-weight:600; transition:0.15s;
+  }
+  .nav-list a:hover, .nav-list a.active { background:rgba(255,255,255,0.14); color:#fff; }
+  .nav-footer { padding:12px 16px; border-top:1px solid rgba(255,255,255,0.1); font-size:12px; color:#94A3B8; }
+  .nav-footer a { color:#5EEAD4; text-decoration:none; }
+
+  /* Mobile top bar */
+  .mobile-bar { display:none; position:sticky; top:0; z-index:25; background:var(--navy); color:#fff; padding:12px 16px; align-items:center; justify-content:space-between; }
+  .mobile-bar button { background:rgba(255,255,255,0.15); color:#fff; border:none; border-radius:8px; padding:7px 12px; font-size:14px; font-weight:700; cursor:pointer; }
+
+  /* Main content */
+  .main { margin-left:var(--sidebar-w); }
+  .hero {
+    background:linear-gradient(135deg,#0F2A4A 0%,#1E40AF 60%,#0F766E 100%);
+    color:#fff; padding:44px 36px 38px;
+  }
+  .hero-inner { max-width:980px; margin:0 auto; }
+  .hero h2 { margin:0 0 10px; font-size:32px; }
+  .hero p { margin:0 0 18px; font-size:17px; color:#DBEAFE; max-width:760px; }
+  .hero-pills { display:flex; flex-wrap:wrap; gap:10px; }
+  .hero-pill { background:rgba(255,255,255,0.14); border:1px solid rgba(255,255,255,0.22); padding:6px 14px; border-radius:999px; font-size:14px; font-weight:700; color:#fff; text-decoration:none; }
+  .hero-pill:hover { background:rgba(255,255,255,0.24); }
+
+  .content { max-width:1020px; margin:0 auto; padding:28px 32px 80px; }
+  .golden-rule {
+    background:#FFFBEB; border:2px solid #F59E0B; border-radius:14px; padding:18px 22px; margin-bottom:28px;
+    box-shadow:0 4px 14px rgba(217,119,6,0.08);
+  }
+  .golden-rule h3 { margin:0 0 6px; color:#B45309; font-size:19px; }
+  .golden-rule p { margin:0; color:#78350F; font-size:16px; }
+
+  section.doc-sec {
+    background:var(--surface); border:1px solid var(--border); border-radius:16px;
+    padding:28px 30px; margin-bottom:28px; box-shadow:0 3px 14px rgba(15,42,74,0.05);
+  }
+  .sec-badge { display:inline-block; background:#EFF6FF; color:var(--blue); font-weight:800; font-size:13px; padding:4px 12px; border-radius:999px; margin-bottom:8px; }
+  .sec-badge.teal { background:#CCFBF1; color:#0F766E; }
+  .doc-sec h2 { margin:2px 0 8px; font-size:24px; color:var(--navy); }
+  .doc-sec .lead { margin:0 0 18px; font-size:16.5px; color:var(--muted); }
+  .doc-sec h3 { margin:22px 0 10px; font-size:18px; color:var(--navy); border-left:4px solid var(--blue); padding-left:10px; }
+
+  .shot { display:block; width:100%; border-radius:12px; border:2px solid var(--border); margin:14px 0 20px; cursor:zoom-in; background:#fff; }
+  .phone-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:18px; margin:16px 0 20px; }
+  .phone-card { background:#F8FAFC; border:1px solid var(--border); border-radius:14px; padding:14px; text-align:center; }
+  .phone-card img { width:100%; max-width:240px; border-radius:20px; border:5px solid #1E293B; box-shadow:0 8px 20px rgba(15,42,74,0.14); cursor:zoom-in; }
+  .phone-card h4 { margin:12px 0 4px; font-size:15.5px; color:var(--navy); }
+  .phone-card p { margin:0; font-size:13.5px; color:var(--muted); }
+
+  ol.big-steps { padding-left:24px; font-size:16.5px; margin:10px 0 18px; }
+  ol.big-steps li { margin-bottom:9px; }
+  ol.big-steps strong { color:var(--red); }
+
+  .feat-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:14px; margin:12px 0 18px; }
+  .feat-box { background:#F8FAFC; border:1px solid var(--border); border-radius:12px; padding:14px 16px; }
+  .feat-box h4 { margin:0 0 6px; font-size:15.5px; color:var(--navy); }
+  .feat-box p { margin:0; font-size:14.5px; color:#475569; }
+
+  table.info-tbl { width:100%; border-collapse:collapse; margin:14px 0 18px; font-size:14.5px; }
+  table.info-tbl th, table.info-tbl td { border:1px solid var(--border); padding:10px 12px; text-align:left; vertical-align:top; }
+  table.info-tbl th { background:#F1F5F9; color:var(--navy); font-weight:800; }
+
+  .tip { background:#F0FDF4; border-left:5px solid #10B981; padding:12px 16px; border-radius:8px; font-size:15px; color:#065F46; margin-top:14px; }
+  .warn { background:#FEF2F2; border-left:5px solid #EF4444; padding:12px 16px; border-radius:8px; font-size:15px; color:#991B1B; margin-top:14px; }
+  code { background:#F1F5F9; padding:2px 6px; border-radius:5px; font-family:Consolas,monospace; font-size:13.5px; color:#0F2A4A; }
+
+  /* Image Lightbox */
+  .lightbox { display:none; position:fixed; inset:0; background:rgba(15,23,42,0.88); z-index:100; align-items:center; justify-content:center; padding:24px; cursor:zoom-out; }
+  .lightbox.open { display:flex; }
+  .lightbox img { max-width:95vw; max-height:92vh; border-radius:10px; box-shadow:0 16px 48px rgba(0,0,0,0.5); }
+
+  .hidden { display:none !important; }
+  @media (max-width: 960px) {
+    .sidebar { transform:translateX(-100%); transition:0.2s; }
+    .sidebar.open { transform:translateX(0); }
+    .mobile-bar { display:flex; }
+    .main { margin-left:0; }
+    .content { padding:20px 16px 60px; }
+    .hero { padding:30px 18px; }
+  }
+  @media print {
+    .sidebar, .mobile-bar, .search-wrap { display:none !important; }
+    .main { margin-left:0 !important; }
+    section.doc-sec { box-shadow:none; break-inside:avoid; }
+  }
+</style>
+</head>
+<body>
+
+<div class="mobile-bar">
+  <strong>AIWORK 完整圖文使用教學</strong>
+  <button onclick="document.getElementById('sidebar').classList.toggle('open')">☰ 目錄</button>
+</div>
+
+<aside class="sidebar" id="sidebar">
+  <div class="brand">
+    <h1>⚡ AIWORK 使用教學</h1>
+    <div class="ver">企業多模態 AI 工作台 · v1.0.9</div>
+  </div>
+  <div class="search-wrap">
+    <input type="text" id="docSearch" placeholder="搜尋功能（如：報價、.doc、藍卡、Wi-Fi）…" oninput="filterSections()">
+  </div>
+  <nav class="nav-list" id="navList">
+    <div class="nav-group">新手入門</div>
+    <a href="#quickstart">1. 快速上手與行業模版</a>
+    <a href="#templates">2. 5 大行業模版對照表</a>
+
+    <div class="nav-group">核心業務模組</div>
+    <a href="#quote">3. 自動報價方案（原版 Word/.doc）</a>
+    <a href="#tender">4. 澳門政府標書與新聞雷達</a>
+    <a href="#dispatch">5. 外勤派班與照片打卡</a>
+    <a href="#mobile">6. 同 Wi-Fi 手機端＋公司綁定碼</a>
+    <a href="#hr">7. 人力資源（證照／請假／薪資／招聘）</a>
+    <a href="#inspection">8. 工程巡查與圖檔審圖</a>
+
+    <div class="nav-group">內部知識與內容</div>
+    <a href="#docs-kb">9. 文檔歸檔、舊版 .doc 與知識庫</a>
+    <a href="#video-log">10. AI 短片剪輯與歷史紀錄</a>
+
+    <div class="nav-group">系統與常見問題</div>
+    <a href="#settings-faq">11. 系統設定、安全加密與 FAQ</a>
+  </nav>
+  <div class="nav-footer">
+    GitHub 專案：<a href="https://github.com/Gintokiollos/AIWORK" target="_blank" rel="noopener">Gintokiollos/AIWORK</a><br>
+    按 <code>Ctrl+P</code> 可直接存成 PDF
+  </div>
+</aside>
+
+<div class="main">
+  <header class="hero">
+    <div class="hero-inner">
+      <h2>AIWORK 完整圖文使用教學網站</h2>
+      <p>從零基礎「看紅圈 ① → ② → ③ 就會點」到每一個細項功能全解析。涵蓋電腦版桌面工具、同 Wi-Fi 手機拍照打卡端、公司綁定碼自動排版，以及舊版 <code>.doc</code> 檔案完整支援。</p>
+      <div class="hero-pills">
+        <a class="hero-pill" href="#quickstart">🚀 3 分鐘上手</a>
+        <a class="hero-pill" href="#quote">📄 1 分鐘做報價單</a>
+        <a class="hero-pill" href="#mobile">📱 同 Wi-Fi 手機打卡</a>
+        <a class="hero-pill" href="#hr">🪪 證照預警與算薪水</a>
+        <a class="hero-pill" href="#settings-faq">❓ 常見問題 FAQ</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="content">
+    <div class="golden-rule">
+      <h3>🧠 全系統唯一操作口訣：左邊選功能 → 中間放資料 → 按「藍色按鈕」→ 主管確認！</h3>
+      <p>所有報價單、標書簡報、薪資糧單與驗收報告都會先存成「草稿」，系統<strong>絕不會擅自對外寄送</strong>，點擊任何截圖皆可放大檢視細節。</p>
+    </div>
+
+    <!-- 1. Quickstart -->
+    <section class="doc-sec" id="quickstart">
+      <span class="sec-badge">第 1 章 · 新手必看</span>
+      <h2>快速上手：打開軟體先做這 3 件事</h2>
+      <p class="lead">免安裝 Python、免輸入指令！解壓 <code>AIWORK-Windows-v1.0.9.zip</code> 後雙擊 <code>AIWORK.exe</code> 即可啟動。</p>
+      <img class="shot" src="assets/01_home.png" alt="AIWORK 首頁總覽與行業模版切換">
+      <ol class="big-steps">
+        <li><strong>① 選擇行業模版（左下角）</strong>：點選貴司類型（例如「工程／機電公司」或「清潔／外判服務公司」），用不到的功能會立刻從側邊欄與首頁隱藏。</li>
+        <li><strong>② 左側導覽列切換功能</strong>：所有模組依「客戶商機 / 現場與外勤 / 行政與人事 / 系統」分類，點一下即可切換。</li>
+        <li><strong>③ 右上角「輸出資料夾」</strong>：不管你匯出了 Word 報價單、Excel 報表還是糧單，忘記存去哪裡就點這裡直接打開。</li>
+        <li><strong>④ 右上角「系統設定」</strong>：修改公司抬頭名稱、預設幣別、手機端公司綁定碼，以及資訊人員填入 AI 模型金鑰。</li>
+      </ol>
+      <div class="feat-grid">
+        <div class="feat-box"><h4>今日待辦自動提醒</h4><p>首頁上方自動統計 30 天內即將到期的工程證照／外僱藍卡與待審請假，一打開軟體就一目了然。</p></div>
+        <div class="feat-box"><h4>兩欄＋可收合右側面板</h4><p>報價、標書、巡查、知識庫的右側詳細面板預設收合，提供超大表格工作區，需要時點上方「顯示面板」即可展開。</p></div>
+        <div class="feat-box"><h4>可關閉操作提示條</h4><p>每頁上方的淡藍色步驟提示看熟後，點最右側 <code>✕</code> 即可收合，讓畫面更清爽。</p></div>
+      </div>
+    </section>
+
+    <!-- 2. Industry Templates -->
+    <section class="doc-sec" id="templates">
+      <span class="sec-badge">第 2 章 · 行業客製</span>
+      <h2>行業功能模版對照表（只留貴司需要的）</h2>
+      <p class="lead">不同行業不需要看一樣的介面！左下角一鍵切換模版，系統同步調整<strong>電腦側邊欄、首頁快速入口、以及員工手機端排版</strong>。</p>
+      <table class="info-tbl">
+        <thead>
+          <tr><th>行業模版</th><th>電腦端保留功能</th><th>自動隱藏功能</th><th>員工手機端自動排版</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>工程／機電公司</strong></td><td>報價方案、標書情報、工程巡查、人力資源、文檔歸檔、企業知識庫、工作紀錄</td><td>外勤派班打卡、腳本剪輯</td><td>深藍主題：現場巡查拍照回報 ＋ 職安卡/藍卡提醒 ＋ 請假</td></tr>
+          <tr><td><strong>清潔／外判服務公司</strong></td><td>外勤派班打卡、報價方案、人力資源、文檔歸檔、企業知識庫、工作紀錄</td><td>標書情報、工程巡查、腳本剪輯</td><td>青綠主題：今日清潔派班與到場/完工拍照打卡 ＋ 請假</td></tr>
+          <tr><td><strong>物業設施管理</strong></td><td>外勤派班打卡、工程巡查、報價方案、人力資源、文檔歸檔、企業知識庫、工作紀錄</td><td>標書情報、腳本剪輯</td><td>靛藍主題：派班打卡 ＋ 現場巡查 ＋ 證照提醒 ＋ 請假</td></tr>
+          <tr><td><strong>一般商務行政</strong></td><td>報價方案、人力資源、文檔歸檔、企業知識庫、工作紀錄</td><td>標書情報、工程巡查、派班打卡、腳本剪輯</td><td>簡潔版：請假申請 ＋ 證照提醒</td></tr>
+          <tr><td><strong>自訂啟用模組</strong></td><td colspan="3">在「系統設定 → 一般公司設定」逐一勾選或取消任意功能模組，手機端同步跟隨。</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- 3. Quote Generator -->
+    <section class="doc-sec" id="quote">
+      <span class="sec-badge">第 3 章 · 核心省力</span>
+      <h2>自動報價方案：原版 Word（含舊版 .doc）自動套版</h2>
+      <p class="lead">AI 負責看懂客戶白話詢價，Python 程式 100% 確定性算錢（絕不讓 AI 算數學），直接套回貴司原版報價單！</p>
+      <img class="shot" src="assets/02_quote.png" alt="自動報價方案操作圖解">
+      <ol class="big-steps">
+        <li><strong>① 貼上客戶詢價</strong>：把客戶在 WhatsApp / 微信發來的文字直接貼入左側大框（例如「要 3 台空氣監測器打 9 折、2 台控制器」）。</li>
+        <li><strong>② 按藍色按鈕「解析需求並計算報價」</strong>：中間表格自動列出匹配品項、單價、折扣與含稅小計；若價目表找不到該品項，會以<strong>紅底標示</strong>提醒人工處理。</li>
+        <li><strong>③ 按「依範本匯出報價單」</strong>：1 秒產出保留貴司 Logo、條款與回簽欄的 Word 報價單草稿。</li>
+        <li><strong>④ 按「⋯ 更多」</strong>：可匯入價目表、選擇公司參考範本、下載空白 CSV 價目表、查看歷史報價，或一鍵產出「客戶 AI 方案建議書」。</li>
+      </ol>
+      <h3>細項功能全解析</h3>
+      <div class="feat-grid">
+        <div class="feat-box"><h4>多格式價目表匯入（含 .doc）</h4><p>支援匯入 <code>.csv</code>、<code>.xlsx</code>、<code>.docx</code> 及舊版 <code>.doc</code>；若表格內同時有「成本價」與「市場價」兩欄，系統會跳出預覽讓您挑選要以哪一欄作為報價單價。</p></div>
+        <div class="feat-box"><h4>套用貴司原版範本（.docx / .doc / .xlsx）</h4><p>指定公司既有報價單後，自動填入報價編號、日期、客戶名稱、明細表與總金額，完整保留原本版面、除外條款與簽名欄。</p></div>
+        <div class="feat-box"><h4>多幣別自動換算與成本防蝕警示</h4><p>價目表含 MOP / HKD / RMB / USD 混合幣別時，可勾選「自動匯率換算」；若折扣後低於成本底線，右側彙總區會立即亮警示防報蝕。</p></div>
+        <div class="feat-box"><h4>紅底列一鍵替換＋自訂費用</h4><p>點選紅底「查無品項」列，可從左下角價目表下拉直接替換；若需加收安裝費、運費，按「新增自訂服務／費用…」由人工填入單價。</p></div>
+        <div class="feat-box"><h4>雙擊即時重算</h4><p>在中間表格直接雙擊「數量」或「折扣率(%)」（填 10 即打 9 折），系統立刻重算小計與含稅總額。</p></div>
+        <div class="feat-box"><h4>一鍵產出客戶方案建議書</h4><p>結合企業知識庫中的產品規格與本次報價表，自動生成圖文並茂的 Word + 網頁版客戶提案書。</p></div>
+      </div>
+    </section>
+
+    <!-- 4. Tender & News Radar -->
+    <section class="doc-sec" id="tender">
+      <span class="sec-badge">第 4 章 · 每日商機</span>
+      <h2>澳門政府標書與新聞雷達（支援每日定時自動跑）</h2>
+      <p class="lead">每天自動巡查澳門 5 大官方招標與新聞網站，過濾無關雜訊，產出 1 頁主管簡報。</p>
+      <img class="shot" src="assets/03_tender.png" alt="澳門政府標書雷達操作圖解">
+      <ol class="big-steps">
+        <li><strong>① 輸入業務關鍵詞</strong>：用逗號分隔貴司專長（例如 <code>空調, 機電, 環保節能, 污水監測</code>）。</li>
+        <li><strong>② 按藍色按鈕「開始搜尋與整理」</strong>：確認上方「允許聯網搜尋外網」已勾選，系統自動抓取並依業務相關度評分排序。</li>
+        <li><strong>③ 按「匯出報表」或「推送簡報」</strong>：產出 Excel ＋ 網頁版《每日標書情報簡報》（含主管批示勾選欄）。</li>
+        <li><strong>④ 展開「▸ 更多篩選與排程設定」</strong>：可自訂監控網站清單、抓取篇數、日期區間、去重，並開啟<strong>「每日定時自動巡查簡報」</strong>（例如設 <code>09:00</code>）。</li>
+      </ol>
+      <h3>細項功能全解析</h3>
+      <div class="feat-grid">
+        <div class="feat-box"><h4>內建澳門 5 大官方來源</h4><p>公共建設局（DSOP）、市政署（IAM）、土地工務局（DSSCU）、《澳門特區公報》第二組、澳門新聞局（GCS），亦可在網站範本切換其他地區或自行增減網址。</p></div>
+        <div class="feat-box"><h4>雙模式：外網搜尋 / 本地表格統計</h4><p>上方可切換「本地表格數據統計」，匯入公司內部 CSV / Excel 銷售、客訴或營運表，自動做關鍵詞篩選、月份趨勢與金額加總。</p></div>
+        <div class="feat-box"><h4>右側摘要面板與一鍵轉短片</h4><p>點上方「顯示摘要面板」可看 AI 重點摘要、原文連結，並支援多選文章或公開視頻後點「一鍵轉 AI 短片」直接送到短片工作室。</p></div>
+      </div>
+    </section>
+
+    <!-- 5. Field Dispatch -->
+    <section class="doc-sec" id="dispatch">
+      <span class="sec-badge teal">第 5 章 · 清潔與外勤</span>
+      <h2>外勤派班與員工照片打卡驗收</h2>
+      <p class="lead">專為清潔、外判與物業現場團隊設計：排班指派 → 員工到場/完工拍照 → 主管驗收 → 匯出帶照片的客戶完工報告。</p>
+      <img class="shot" src="assets/04_dispatch.png" alt="外勤派班與照片打卡操作圖解">
+      <ol class="big-steps">
+        <li><strong>① 按「新增派班任務」</strong>：填寫日期、作業時段、服務地點、清潔／作業項目，員工名單自動從人事名冊帶入。</li>
+        <li><strong>② 收集員工照片</strong>：可點「上傳到場打卡照／上傳完工打卡照」本機匯入，或開啟同 Wi-Fi 手機端讓員工自己拍完直傳。</li>
+        <li><strong>③ 主管右側核對並按「主管驗收通過」</strong>：不達標可寫意見後按「退回重做」。</li>
+        <li><strong>匯出客戶完工報告</strong>：點「⋯ 更多與伺服器同步 → 匯出客戶完工驗收報告」，一鍵產出含前後對比照片的網頁版與 Excel 紀錄。</li>
+      </ol>
+      <div class="tip">🌐 <strong>預留遠端伺服器與域名接口：</strong>若日後公司租用雲端 Server 與域名，只需在「系統設定 → 進階設定」填入 <code>SYNC_SERVER_URL</code> 與 <code>SYNC_API_TOKEN</code>，即可透過內建 REST API（<code>/api/v1/dispatch/push</code>、<code>/api/v1/checkin/pull</code>、<code>/api/v1/checkin/{id}/review</code>）跨外網同步。</div>
+    </section>
+
+    <!-- 6. LAN Mobile App & Binding Code -->
+    <section class="doc-sec" id="mobile">
+      <span class="sec-badge teal">第 6 章 · 免伺服器手機 App</span>
+      <h2>同 Wi-Fi 手機端 ＋ 公司綁定碼自動排版</h2>
+      <p class="lead">免租伺服器、免買域名、免上架商店！手機跟電腦連<strong>同一個 Wi-Fi</strong>，輸入公司綁定碼，手機畫面自動切換成貴司專屬 App 排版！</p>
+      <img class="shot" src="assets/01_pc_lan_live.png" alt="電腦端啟動同Wi-Fi手機服務實機截圖">
+      <ol class="big-steps">
+        <li><strong>① 電腦端一鍵開啟</strong>：在「外勤派班打卡」點綠色按鈕「<strong>啟動同 Wi-Fi 手機端</strong>」（首次開啟若 Windows 防火牆跳提示，請勾選「私人網路」並按「允許存取」）。</li>
+        <li><strong>② 取得手機網址與綁定碼</strong>：狀態列會顯示 <code>http://192.168.x.x:8765</code> 與 <code>綁定碼</code>（預設 <code>AIWORK88</code>，可在「系統設定 → 一般公司設定」改為貴司專屬碼如 <code>CLEAN88</code>）。</li>
+        <li><strong>③ 員工拍照即時回傳</strong>：員工手機拍完照，幾秒內就會自動出現在電腦右側預覽區。</li>
+        <li><strong>④ 主管直接點驗收</strong>：核對時間戳與照片後一鍵完成驗收。</li>
+      </ol>
+
+      <h3>員工手機端實機畫面（依公司類型自動變身）</h3>
+      <div class="phone-grid">
+        <div class="phone-card">
+          <img src="assets/02_phone_bind.png" alt="手機端綁定公司碼畫面">
+          <h4>① 首次輸入公司綁定碼</h4>
+          <p>輸入主管給的公司碼即自動記住；也支援傳送直連網址 <code>?code=CLEAN88</code> 免打字自動綁定。</p>
+        </div>
+        <div class="phone-card">
+          <img src="assets/03_phone_cleaning.png" alt="清潔公司手機端青綠排版">
+          <h4>② 清潔公司自動變青綠版</h4>
+          <p>底部只顯示「派班打卡」與「請假申請」，大按鈕直接叫起手機相機拍到場／完工照。</p>
+        </div>
+        <div class="phone-card">
+          <img src="assets/04_phone_engineering.png" alt="工程公司手機端深藍巡查版">
+          <h4>③ 工程公司自動變深藍巡查版</h4>
+          <p>自動切換為「現場巡查拍照回報」，工地工程師隨手拍異常照片即時傳回主管電腦。</p>
+        </div>
+        <div class="phone-card">
+          <img src="assets/05_phone_certs.png" alt="手機端職安卡與藍卡到期提醒">
+          <h4>④ 手機即時查職安卡／藍卡</h4>
+          <p>紅底＝已過期、黃底＝即將到期，現場人員隨時掌握 60 天內需續期的安全證照。</p>
+        </div>
+      </div>
+      <div class="tip">📱 <strong>變成手機桌面 App：</strong>iPhone 用 Safari 點「分享 → 加入主畫面」、Android 用 Chrome 點「⋮ → 加到主畫面」，手機桌面就會多出一個專屬 App 圖示！</div>
+    </section>
+
+    <!-- 7. HR Management -->
+    <section class="doc-sec" id="hr">
+      <span class="sec-badge">第 7 章 · 人事與合規</span>
+      <h2>人力資源管理：員工證照預警、請假審批、薪資精算、AI 招聘</h2>
+      <p class="lead">專為澳門工程與物業團隊打造，把最怕漏掉的職安卡／藍卡續期與最怕算錯的月度薪資一次管好。</p>
+      <img class="shot" src="assets/05_hr_certs.png" alt="人力資源員工名冊與證照預警">
+      <ol class="big-steps">
+        <li><strong>① 新增或匯入員工</strong>：按「新增員工」填入底薪、僱傭類型（全職／外僱藍卡／合約）與各類證照到期日；或點「⋯ 更多」直接匯入/匯出員工 CSV。</li>
+        <li><strong>② 右側 30 日證照到期預警</strong>：自動監控<strong>職安卡（平安卡）</strong>、<strong>外僱藍卡</strong>與<strong>專業牌照（電工牌／高空證等）</strong>，已過期亮紅底、30 天內亮黃底。</li>
+        <li><strong>③ 上方 4 大分頁一鍵切換</strong>：員工名冊、請假審批、月度薪資試算、AI 招聘與履歷篩選。</li>
+      </ol>
+      <h3>4 大分頁細項說明</h3>
+      <div class="feat-grid">
+        <div class="feat-box"><h4>分頁 1：員工名冊與證照預警</h4><p>支援依姓名/工號/部門即時搜尋、雙擊列直接編輯；CSV 匯出自動防公式注入，匯入自動相容 UTF-8 / Big5 / GBK 編碼。</p></div>
+        <div class="feat-box"><h4>分頁 2：請假與主管審批</h4><p>支援年假、病假、事假、補假申請（含員工手機端提交），主管點選後一鍵「主管批准」或「駁回申請」，狀態以紅/黃/綠三色標示。</p></div>
+        <div class="feat-box"><h4>分頁 3：月度薪資確定性精算</h4><p>純 Python 公式計算：<code>底薪 ＋ 加班費 ＋ 工地津貼 － 本月已批事假扣款 － 澳門社保(FSS)</code>（外僱藍卡自動免扣本地個人社保），表格可直接填入加班費與津貼，一鍵匯出 Excel 與可列印 HTML 糧單草稿。</p></div>
+        <div class="feat-box"><h4>分頁 4：AI 招聘與履歷篩選</h4><p>輸入職位與核心條件，一鍵生成繁中職位說明書（JD）＋ 5 題面試問題；支援批次匯入 <code>.pdf</code> / <code>.docx</code> / <code>.doc</code> / <code>.txt</code> 履歷或貼上文字，自動評分排序並標記「安排面試 / 已錄用 / 不合適」。</p></div>
+      </div>
+    </section>
+
+    <!-- 8. Property Inspection & Drawing -->
+    <section class="doc-sec" id="inspection">
+      <span class="sec-badge">第 8 章 · 工程與物業</span>
+      <h2>工程巡查與圖檔審圖（照片 / PDF / CAD .dxf）</h2>
+      <p class="lead">批次掃描幾百張工地照片、PDF 工程藍圖與 CAD 平面圖，自動清點異常與點位，並支援前後版本差異比對。</p>
+      <img class="shot" src="assets/06_inspection.png" alt="工程巡查與圖檔審圖操作圖解">
+      <ol class="big-steps">
+        <li><strong>① 拖曳匯入圖檔</strong>：把現場照片（JPG/PNG/WEBP/TIFF）、PDF 工程圖或 CAD (<code>.dxf</code>) 直接拖進左側虛線框。</li>
+        <li><strong>② 選擇模式與檢查重點</strong>：可切換「特徵初篩」「物業巡查」「工程圖審查」，輸入想查的目標（如滲漏水、設備告警、空調感測器點位）。</li>
+        <li><strong>③ 按「開始批次分析」</strong>：篩完後可按上方「顯示預覽覆核」檢視大圖並人工確認「命中／未命中」，最後按「匯出圖文報告」產出客戶版報告與內部整改表。</li>
+      </ol>
+      <div class="feat-grid">
+        <div class="feat-box"><h4>前後圖檔差異比對</h4><p>點上方「⋯ 更多 → 前後圖檔差異比對…」，放入「舊版圖 vs 新版圖」或「基準照 vs 現場照」，自動比對點位數量、CAD 圖層、數值標註與畫面差異。</p></div>
+        <div class="feat-box"><h4>參考圖特徵比對</h4><p>可選填一張「參考標準圖」（如特定接頭或設備型號），系統自動從上百張照片中挑出相似畫面。</p></div>
+      </div>
+    </section>
+
+    <!-- 9. Doc Organizer, Legacy .doc & Knowledge Base -->
+    <section class="doc-sec" id="docs-kb">
+      <span class="sec-badge">第 9 章 · 內部文件底座</span>
+      <h2>文檔拆解歸檔、舊版 .doc 支援與企業知識庫</h2>
+      <p class="lead">把散落各處的公司 Word、Excel、PDF 整理歸檔，並變成「嚴格附原文出處、絕不胡編」的公司專屬問答秘書。</p>
+      <img class="shot" src="assets/07_kb.png" alt="企業知識庫操作圖解">
+      <ol class="big-steps">
+        <li><strong>① 讀入整個資料夾</strong>：點「選擇資料夾並自動讀入…」，系統會自動遞迴掃描子資料夾內所有 <code>.doc</code> / <code>.docx</code> / <code>.xlsx</code> / <code>.pdf</code> / <code>.csv</code> / <code>.txt</code> / <code>.md</code> 文件（自動略過暫存鎖定檔 <code>~$</code>）。</li>
+        <li><strong>② 白話打字提問</strong>：直接在上方輸入問題（例如「某型號交期幾天？差旅報銷規定？」）。</li>
+        <li><strong>③ 按「查詢知識庫」</strong>：中間給出精準回答，點右側「顯示回答來源」可對照原文段落；文件沒寫的內容會明確拒答，絕不編造。</li>
+      </ol>
+      <h3>細項功能全解析</h3>
+      <div class="feat-grid">
+        <div class="feat-box"><h4>一鍵打包交接知識庫（.zip）</h4><p>老員工點「匯出知識包」可將全部文件與索引打包成單一 <code>.zip</code>，新人或同事點「匯入知識包」立刻擁有完整公司知識庫。</p></div>
+        <div class="feat-box"><h4>舊版 .doc 全面無縫支援</h4><p>全系統（文檔歸檔、知識庫、報價價目表、報價單範本、HR 履歷篩選）皆支援舊版 <code>.doc</code>：自動辨識 RTF/HTML 偽 .doc、呼叫本機 Word/WPS/LibreOffice 無損轉檔，無 Office 時亦內建純 Python 容錯解析。</p></div>
+        <div class="feat-box"><h4>文檔拆解自動歸檔</h4><p>在「文檔歸檔」模組拖入大批雜亂文件，系統自動辨識歸屬公司與日期、智慧重命名分類歸檔，並整理待辦事項清單。</p></div>
+      </div>
+    </section>
+
+    <!-- 10. Video Studio & Task Log -->
+    <section class="doc-sec" id="video-log">
+      <span class="sec-badge">第 10 章 · 影音與紀錄</span>
+      <h2>AI 腳本短片剪輯與歷史工作紀錄</h2>
+      <div class="feat-grid">
+        <div class="feat-box">
+          <h4>🎬 AI 腳本短片剪輯</h4>
+          <p>支援兩種玩法：① 輸入主題由 AI 規劃分鏡腳本並呼叫影片生成模型產出短片；② 匯入公司長影片或從「標書情報」送入的公開視頻，由 AI 挑出業務精華片段，透過內建 <code>FFmpeg</code> 本機一鍵剪輯成短片。</p>
+        </div>
+        <div class="feat-box">
+          <h4>🕒 歷史工作紀錄</h4>
+          <p>集中記錄所有已產出的報價單、標書簡報、巡查報告、外勤驗收報告、薪資草稿與歸檔歷程，<strong>雙擊任一列即可直接開啟成品檔案</strong>。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 11. Settings, Security & FAQ -->
+    <section class="doc-sec" id="settings-faq">
+      <span class="sec-badge">第 11 章 · 系統設定與 FAQ</span>
+      <h2>系統設定、資料安全與常見問題</h2>
+      <div class="feat-grid">
+        <div class="feat-box">
+          <h4>一般公司設定（日常常用）</h4>
+          <p>修改公司抬頭名稱、手機端公司綁定碼、預設幣別（HKD / MOP / TWD / CNY / USD）、預設稅率、外網搜尋權限，以及勾選啟用的行業模組。</p>
+        </div>
+        <div class="feat-box">
+          <h4>進階／資訊人員連線設定</h4>
+          <p>填入 OpenAI 相容 API 網址與金鑰後，點「<strong>從 API 載入可用模型清單</strong>」自動依文字／視覺／影片／向量分類下拉挑選；不填金鑰時可離線示範試用。</p>
+        </div>
+        <div class="feat-box">
+          <h4>Windows DPAPI 系統級加密</h4>
+          <p>所有 API 金鑰、GitHub Token 與同步 Token 存入本機 <code>.env</code> 時皆自動以 Windows DPAPI 加密，絕不留存明文；分發軟體給其他同事時只需提供乾淨包（不含個人 <code>.env</code> 與 <code>data/workbench.db</code>）。</p>
+        </div>
+        <div class="feat-box">
+          <h4>一鍵雲端自動更新</h4>
+          <p>開啟軟體時自動檢查 GitHub Releases；若有新版，右上角會出現「<strong>立即更新</strong>」，點一下即自動背景下載並保留原本的 <code>.env</code> 與 <code>data/</code> 資料。</p>
+        </div>
+      </div>
+
+      <h3>❓ 最常見問題快速排解</h3>
+      <table class="info-tbl">
+        <thead><tr><th style="width:34%;">常見問題</th><th>解決方式</th></tr></thead>
+        <tbody>
+          <tr><td>畫面文字太小看不清楚？</td><td>點最上方選單「<strong>檢視 → 放大字體</strong>」（或 <code>Ctrl</code> + <code>+</code>）；想切換護眼深色主題點「檢視 → 切換深淺色主題」。</td></tr>
+          <tr><td>手機連不上電腦的同 Wi-Fi 打卡網址？</td><td>① 確認手機與電腦連在同一個 Wi-Fi（非 4G/5G 行動網路）；② 確認電腦端「啟動同 Wi-Fi 手機端」為開啟狀態；③ 確認 Windows 防火牆已允許 <code>AIWORK.exe</code> 通過私人網路。</td></tr>
+          <tr><td>換了一台電腦舊的 <code>.env</code> 金鑰不能用？</td><td>因為金鑰以 Windows DPAPI 綁定本機帳號加密保護，換電腦時請刪掉舊 <code>.env</code>，打開軟體在「系統設定」重新填入一次即可。</td></tr>
+          <tr><td>找不到剛匯出的檔案？</td><td>直接點主視窗右上角「<strong>輸出資料夾</strong>」，或進入左側「工作紀錄」雙擊最新一筆紀錄。</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+</div>
+
+<div class="lightbox" id="lightbox" onclick="this.classList.remove('open')">
+  <img id="lightboxImg" src="" alt="放大預覽">
+</div>
+
+<script>
+// Click any screenshot to zoom
+document.querySelectorAll('.shot, .phone-card img').forEach(img => {
+  img.addEventListener('click', () => {
+    document.getElementById('lightboxImg').src = img.src;
+    document.getElementById('lightbox').classList.add('open');
+  });
+});
+
+// Close mobile drawer on link click
+document.querySelectorAll('#navList a').forEach(a => {
+  a.addEventListener('click', () => {
+    document.getElementById('sidebar').classList.remove('open');
+  });
+});
+
+// Live section search filter
+function filterSections() {
+  const q = (document.getElementById('docSearch').value || '').trim().toLowerCase();
+  document.querySelectorAll('section.doc-sec').forEach(sec => {
+    const match = !q || sec.textContent.toLowerCase().includes(q);
+    sec.classList.toggle('hidden', !match);
+  });
+}
+
+// Highlight active nav link on scroll
+const sections = Array.from(document.querySelectorAll('section.doc-sec'));
+const navLinks = Array.from(document.querySelectorAll('#navList a'));
+window.addEventListener('scroll', () => {
+  let cur = sections[0]?.id || '';
+  for (const s of sections) {
+    if (!s.classList.contains('hidden') && s.getBoundingClientRect().top <= 130) cur = s.id;
+  }
+  navLinks.forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#' + cur));
+}, { passive: true });
+</script>
+</body>
+</html>
