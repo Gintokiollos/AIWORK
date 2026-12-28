@@ -129,11 +129,14 @@ class _ClickableThumb(QLabel):
 class _PhotoGalleryDialog(QDialog):
     """Multi-photo full-size preview dialog with Previous / Next controls."""
 
-    def __init__(self, paths: list[str], title: str, parent: QWidget | None = None) -> None:
+    def __init__(self, paths: list[str], title: str, start_index: int = -1, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._paths = [p for p in paths if Path(p).exists()]
         self._title = title
-        self._idx = max(0, len(self._paths) - 1)
+        if 0 <= start_index < len(self._paths):
+            self._idx = start_index
+        else:
+            self._idx = max(0, len(self._paths) - 1)
         self.resize(780, 600)
 
         lay = QVBoxLayout(self)
@@ -428,15 +431,15 @@ class FieldDispatchView(BaseModuleView):
         )
         r_lay.addWidget(self.lbl_meta)
 
-        # Compact side-by-side photo thumbnails (no giant empty gap)
+        # Generous side-by-side photo previews (easy to inspect cleaning quality directly)
         photo_row = QHBoxLayout()
         photo_row.setSpacing(12)
 
         in_col = QVBoxLayout()
         in_col.setSpacing(4)
         self.lbl_in_title = QLabel("到場打卡照")
-        self.lbl_in_title.setStyleSheet("font-size: 9pt; font-weight: 700; color: #475569;")
-        self.img_checkin = _ClickableThumb("尚未打卡", w=142, h=100)
+        self.lbl_in_title.setStyleSheet("font-size: 9.5pt; font-weight: 700; color: #475569;")
+        self.img_checkin = _ClickableThumb("尚未打卡", w=182, h=160)
         self.img_checkin.clicked.connect(lambda: self._open_full_photo(self.img_checkin._photo_paths, "到場打卡照"))
         in_col.addWidget(self.lbl_in_title)
         in_col.addWidget(self.img_checkin)
@@ -445,8 +448,8 @@ class FieldDispatchView(BaseModuleView):
         out_col = QVBoxLayout()
         out_col.setSpacing(4)
         self.lbl_out_title = QLabel("完工驗收照")
-        self.lbl_out_title.setStyleSheet("font-size: 9pt; font-weight: 700; color: #0F766E;")
-        self.img_checkout = _ClickableThumb("尚未上傳\n完工照", w=142, h=100)
+        self.lbl_out_title.setStyleSheet("font-size: 9.5pt; font-weight: 700; color: #0F766E;")
+        self.img_checkout = _ClickableThumb("尚未上傳\n完工照", w=182, h=160)
         self.img_checkout.clicked.connect(lambda: self._open_full_photo(self.img_checkout._photo_paths, "完工驗收照"))
         out_col.addWidget(self.lbl_out_title)
         out_col.addWidget(self.img_checkout)
@@ -454,7 +457,15 @@ class FieldDispatchView(BaseModuleView):
         photo_row.addStretch(1)
         r_lay.addLayout(photo_row)
 
-        lbl_photo_tip = QLabel("點擊縮圖可開啟大圖相簿檢視全部照片")
+        # Multi-photo strip for checkout photos (shows up to 4 thumbnails side-by-side)
+        self.checkout_strip_widget = QWidget()
+        self.checkout_strip_layout = QHBoxLayout(self.checkout_strip_widget)
+        self.checkout_strip_layout.setContentsMargins(0, 0, 0, 0)
+        self.checkout_strip_layout.setSpacing(8)
+        self.checkout_strip_widget.setVisible(False)
+        r_lay.addWidget(self.checkout_strip_widget)
+
+        lbl_photo_tip = QLabel("點擊任一照片可開啟大圖相簿檢視全部明細")
         lbl_photo_tip.setStyleSheet("font-size: 8.5pt; color: #64748B;")
         r_lay.addWidget(lbl_photo_tip)
 
@@ -478,19 +489,46 @@ class FieldDispatchView(BaseModuleView):
         r_lay.addStretch(1)
 
         self.splitter.addWidget(self.right_pane)
-        self.splitter.setSizes([790, 345])
+        self.splitter.setSizes([720, 420])
         root.addWidget(self.splitter, 1)
 
         self.on_refresh()
 
-    def _open_full_photo(self, paths: list[str] | str, title: str) -> None:
+    def _open_full_photo(self, paths: list[str] | str, title: str, start_index: int = -1) -> None:
         if isinstance(paths, str):
             paths = [paths] if paths else []
         valid = [p for p in paths if p and Path(p).exists()]
         if not valid:
             return
-        dlg = _PhotoGalleryDialog(valid, title, parent=self)
+        dlg = _PhotoGalleryDialog(valid, title, start_index=start_index, parent=self)
         dlg.exec()
+
+    def _rebuild_checkout_strip(self, paths: list[str]) -> None:
+        while self.checkout_strip_layout.count():
+            item = self.checkout_strip_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        if len(paths) <= 1:
+            self.checkout_strip_widget.setVisible(False)
+            return
+        for idx, p in enumerate(paths[:4]):
+            thumb = _ClickableThumb("", w=86, h=64)
+            thumb.set_photo(p)
+            thumb.setToolTip(f"第 {idx + 1} 張完工照（點擊放大）")
+            thumb.clicked.connect(lambda i=idx, all_p=list(paths): self._open_full_photo(all_p, "完工驗收照", start_index=i))
+            self.checkout_strip_layout.addWidget(thumb)
+        if len(paths) > 4:
+            more = QLabel(f"+{len(paths) - 4}")
+            more.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            more.setFixedSize(36, 64)
+            more.setStyleSheet(
+                "background: #F1F5F9; border: 1px solid #CBD5E1; border-radius: 8px; "
+                "font-weight: 700; color: #475569;"
+            )
+            self.checkout_strip_layout.addWidget(more)
+        self.checkout_strip_layout.addStretch(1)
+        self.checkout_strip_widget.setVisible(True)
 
     def _update_photo_tiles(self, task: dict | None) -> None:
         if not task:
@@ -498,11 +536,13 @@ class FieldDispatchView(BaseModuleView):
             self.img_checkout.set_photo("")
             self.lbl_in_title.setText("到場打卡照")
             self.lbl_out_title.setText("完工驗收照")
+            self._rebuild_checkout_strip([])
             return
         in_cnt = self.img_checkin.set_photo(task.get("checkin_photo", ""))
         out_cnt = self.img_checkout.set_photo(task.get("checkout_photo", ""))
         self.lbl_in_title.setText(f"到場打卡照（共 {in_cnt} 張）" if in_cnt > 1 else "到場打卡照")
         self.lbl_out_title.setText(f"完工驗收照（共 {out_cnt} 張）" if out_cnt > 1 else "完工驗收照")
+        self._rebuild_checkout_strip(self.img_checkout._photo_paths)
 
     def _toggle_right_pane(self, show: bool) -> None:
         self.right_pane.setVisible(show)
