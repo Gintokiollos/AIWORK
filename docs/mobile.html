@@ -22,8 +22,16 @@
   .name-input { width:100%; font-size:15px; padding:11px 13px; border:1px solid #CBD5E1; border-radius:12px; margin-bottom:14px; text-align:center; }
   .name-input:focus { outline:none; border-color:#0F766E; background:#F8FAFC; }
   .bind-btn { width:100%; border:none; border-radius:12px; padding:14px; font-size:16px; font-weight:700; color:#fff; background:#2563EB; cursor:pointer; }
+  .scan-btn { width:100%; border:none; border-radius:12px; padding:14px; font-size:16px; font-weight:700; color:#fff; background:#0F766E; cursor:pointer; margin-bottom:12px; display:flex; align-items:center; justify-content:center; gap:8px; }
+  .bind-or { font-size:12px; color:#94A3B8; margin:2px 0 12px; }
   .bind-err { color:#DC2626; font-size:13px; margin-top:10px; min-height:18px; }
   .bind-tip { margin-top:14px; font-size:12px; color:#64748B; background:#F8FAFC; border-radius:10px; padding:10px 12px; line-height:1.55; }
+
+  .qr-modal { position:fixed; inset:0; background:rgba(15,23,42,.92); z-index:120; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:18px; color:#fff; }
+  .qr-box { position:relative; width:100%; max-width:340px; aspect-ratio:1/1; border-radius:18px; overflow:hidden; background:#000; border:3px solid #14B8A6; }
+  .qr-box video { width:100%; height:100%; object-fit:cover; }
+  .qr-frame { position:absolute; inset:18%; border:2px dashed rgba(255,255,255,.85); border-radius:12px; pointer-events:none; }
+  .qr-actions { width:100%; max-width:340px; display:flex; gap:10px; margin-top:14px; }
 
   header { background:var(--brand); color:#fff; padding:14px 16px 12px; position:sticky; top:0; z-index:10; box-shadow:0 2px 8px rgba(15,23,42,.15); display:flex; justify-content:space-between; align-items:center; gap:8px; }
   header h1 { margin:0; font-size:16px; font-weight:700; }
@@ -70,7 +78,9 @@
   <div class="bind-card">
     <div class="bind-logo">📱</div>
     <h2>員工手機端綁定公司</h2>
-    <p>掃描主管電腦上的「公司綁定二維碼」，<br>或直接輸入公司綁定碼即可開始上班打卡。</p>
+    <p>點下方按鈕直接掃描主管電腦的「公司綁定二維碼」，<br>或手動輸入公司綁定碼即可開始上班打卡。</p>
+    <button type="button" class="scan-btn" onclick="openQrScanner()">📷 打開相機掃描公司二維碼</button>
+    <div class="bind-or">── 或手動輸入公司綁定碼 ──</div>
     <input id="bindCodeInput" class="code-input" placeholder="公司綁定碼（如 AIWORK88）" maxlength="20">
     <input id="bindWorkerInput" class="name-input" placeholder="您的姓名（選填，可進入後再點選）" maxlength="30">
     <button class="bind-btn" onclick="doBind()">綁定公司並開始上班</button>
@@ -78,6 +88,20 @@
     <div class="bind-tip">💡 免帳號、免密碼、免設定伺服器。<br>只要有 4G / 5G 網路即可即時拍照上傳多張完工照。</div>
   </div>
 </div>
+
+<div id="qrModal" class="qr-modal hidden">
+  <div style="font-size:16px;font-weight:700;margin-bottom:10px;">📷 請將鏡頭對準主管電腦的二維碼</div>
+  <div class="qr-box">
+    <video id="qrVideo" autoplay playsinline muted></video>
+    <div class="qr-frame"></div>
+  </div>
+  <div id="qrHint" style="font-size:12.5px;color:#CBD5E1;margin-top:10px;text-align:center;">正在自動辨識二維碼…</div>
+  <div class="qr-actions">
+    <button type="button" class="btn-teal" onclick="pickQrFromAlbum()">🖼️ 從相簿選二維碼</button>
+    <button type="button" style="background:#334155;color:#fff;flex:0 0 92px;" onclick="closeQrScanner()">取消</button>
+  </div>
+</div>
+<input type="file" id="qrImageInput" accept="image/*" class="hidden" onchange="decodeQrFromFile(event)">
 
 <div id="appShell" class="hidden">
   <header id="appHeader">
@@ -159,6 +183,7 @@
 <input type="file" id="cameraInput" accept="image/*" multiple class="hidden" onchange="onPhotoSelected(event)">
 
 <script src="mqtt.min.js"></script>
+<script src="jsQR.min.js"></script>
 <script>
 const DEFAULT_CLOUD_HOST = 's6c2e6c2.aka.ap-southeast-1.emqxsl.com';
 const DEFAULT_CLOUD_WS_PORT = 8084;
@@ -623,6 +648,140 @@ function submitLeave() {
   } catch (err) {
     showToast('❌ 送出失敗：' + (err && err.message ? err.message : '網路發送異常'));
   }
+}
+
+let qrStream = null;
+let qrTimer = null;
+const qrCanvas = document.createElement('canvas');
+
+function applyScannedQrText(rawText) {
+  const txt = String(rawText || '').trim();
+  if (!txt) return false;
+  let hashStr = '';
+  let queryStr = '';
+  const hashIdx = txt.indexOf('#');
+  if (hashIdx >= 0) hashStr = txt.slice(hashIdx + 1);
+  const qIdx = txt.indexOf('?');
+  if (qIdx >= 0) queryStr = txt.slice(qIdx + 1, hashIdx >= 0 ? hashIdx : undefined);
+
+  const hParams = new URLSearchParams(hashStr);
+  const qParams = new URLSearchParams(queryStr);
+  if (hParams.get('q')) {
+    const decoded = decodeQrToken(hParams.get('q'));
+    if (decoded && decoded.c) {
+      closeQrScanner();
+      activeCloudCfg = decoded.b ? decoded : null;
+      document.getElementById('bindCodeInput').value = String(decoded.c).toUpperCase();
+      showToast('✅ 掃碼成功！正在綁定公司…');
+      doBind(decoded.c, activeCloudCfg);
+      return true;
+    }
+  }
+  const code = hParams.get('c') || qParams.get('code') || (!txt.includes('://') ? txt : '');
+  const cleanCode = String(code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  if (cleanCode && cleanCode.length <= 20) {
+    closeQrScanner();
+    document.getElementById('bindCodeInput').value = cleanCode;
+    activeCloudCfg = null;
+    showToast('✅ 掃碼成功！綁定碼：' + cleanCode);
+    doBind(cleanCode, null);
+    return true;
+  }
+  return false;
+}
+
+function closeQrScanner() {
+  if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
+  if (qrStream) {
+    qrStream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+    qrStream = null;
+  }
+  const vid = document.getElementById('qrVideo');
+  if (vid) vid.srcObject = null;
+  document.getElementById('qrModal').classList.add('hidden');
+}
+
+async function openQrScanner() {
+  document.getElementById('bindErr').textContent = '';
+  document.getElementById('qrHint').textContent = '正在啟動相機鏡頭…';
+  document.getElementById('qrModal').classList.remove('hidden');
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    document.getElementById('qrHint').textContent = '目前瀏覽器不支援直接開相機，請點下方「從相簿選二維碼」或用手機內建相機掃碼。';
+    return;
+  }
+  try {
+    qrStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' } },
+      audio: false,
+    });
+    const vid = document.getElementById('qrVideo');
+    vid.srcObject = qrStream;
+    await vid.play();
+    document.getElementById('qrHint').textContent = '已開啟鏡頭，請對準主管電腦上的二維碼…';
+
+    const detector = ('BarcodeDetector' in window)
+      ? new window.BarcodeDetector({ formats: ['qr_code'] })
+      : null;
+
+    qrTimer = setInterval(async () => {
+      if (!vid.videoWidth || !vid.videoHeight) return;
+      try {
+        if (detector) {
+          const codes = await detector.detect(vid);
+          if (codes && codes.length && codes[0].rawValue) {
+            if (applyScannedQrText(codes[0].rawValue)) return;
+          }
+        }
+        if (typeof jsQR === 'function') {
+          qrCanvas.width = vid.videoWidth;
+          qrCanvas.height = vid.videoHeight;
+          const ctx2d = qrCanvas.getContext('2d', { willReadFrequently: true });
+          ctx2d.drawImage(vid, 0, 0, qrCanvas.width, qrCanvas.height);
+          const imgData = ctx2d.getImageData(0, 0, qrCanvas.width, qrCanvas.height);
+          const hit = jsQR(imgData.data, imgData.width, imgData.height, { inversionAttempts: 'dontInvert' });
+          if (hit && hit.data) {
+            applyScannedQrText(hit.data);
+          }
+        }
+      } catch (e) {}
+    }, 220);
+  } catch (err) {
+    document.getElementById('qrHint').textContent = '無法存取相機（請允許相機權限），或點下方「從相簿選二維碼」。';
+  }
+}
+
+function pickQrFromAlbum() {
+  const inp = document.getElementById('qrImageInput');
+  inp.value = '';
+  inp.click();
+}
+
+function decodeQrFromFile(ev) {
+  const file = ev.target.files && ev.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      if (!img.width || !img.height || typeof jsQR !== 'function') {
+        showToast('無法辨識此圖片中的二維碼');
+        return;
+      }
+      const scale = Math.min(1, 1000 / Math.max(img.width, img.height));
+      qrCanvas.width = Math.max(1, Math.round(img.width * scale));
+      qrCanvas.height = Math.max(1, Math.round(img.height * scale));
+      const ctx2d = qrCanvas.getContext('2d');
+      ctx2d.drawImage(img, 0, 0, qrCanvas.width, qrCanvas.height);
+      const imgData = ctx2d.getImageData(0, 0, qrCanvas.width, qrCanvas.height);
+      const hit = jsQR(imgData.data, imgData.width, imgData.height);
+      if (!hit || !hit.data || !applyScannedQrText(hit.data)) {
+        showToast('圖片中找不到有效的公司綁定二維碼');
+      }
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
 }
 
 const todayStr = new Date().toISOString().slice(0, 10);
