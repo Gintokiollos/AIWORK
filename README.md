@@ -1,4 +1,4 @@
-# ⚡ AIWORK — 企業多模態 AI 桌面工作台（v1.0.10）
+# ⚡ AIWORK — 企業多模態 AI 桌面工作台（v1.0.11）
 
 > 📖 **完整圖文教學網站版**：也可開啟 [`docs/index.html`](docs/index.html)（啟用 GitHub Pages `/docs` 後網址為 `https://gintokiollos.github.io/AIWORK/`）。  
 > 🧠 **全系統唯一操作口訣**：**左邊選功能 → 中間放資料 → 按「藍色按鈕」→ 主管確認！**  
@@ -24,7 +24,7 @@
 
 ## 第 1 章：快速上手與行業模版
 
-免安裝 Python、免寫提示詞！下載並解壓 `AIWORK-Windows-v1.0.10.zip` 後，雙擊 **`AIWORK.exe`** 即可啟動。
+免安裝 Python、免寫提示詞！下載並解壓 `AIWORK-Windows-v1.0.11.zip` 後，雙擊 **`AIWORK.exe`** 即可啟動。
 
 ![首頁總覽與行業模版切換](docs/assets/01_home.png)
 
@@ -212,7 +212,7 @@ python scripts/build_windows.py
 
 產出：
 - `dist/AIWORK/AIWORK.exe`（GUI 無黑框主程式，自動封裝 `ffmpeg`／`ffprobe` 與 `ui/mobile_web`）
-- `dist/AIWORK-Windows-v1.0.10.zip`（乾淨發布包，可直接分發給同仁解壓使用）
+- `dist/AIWORK-Windows-v1.0.11.zip`（乾淨發布包，可直接分發給同仁解壓使用）
 
 ### 遠端自動更新與發佈新版本
 
@@ -220,7 +220,7 @@ python scripts/build_windows.py
 1. 修改 `core/version.py` 中的 `APP_VERSION` 並提交至 `main`。
 2. 推送版本標籤觸發 GitHub Actions（`.github/workflows/release.yml`）自動打包與發佈：
    ```powershell
-   git tag v1.0.10
+   git tag v1.0.11
    git push origin main --tags
    ```
 3. 同仁開啟舊版程式時，右上角會自動出現 **「發現新版本（更新）」** 按鈕；點擊即可背景下載、自動保留 `.env` 與 `data/` 資料、無黑框覆蓋更新並重新啟動。
