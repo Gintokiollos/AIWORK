@@ -184,3 +184,75 @@ def test_cctv_over_16_grid_and_rtsp_handshake_and_http_jpeg_probe():
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_onvif_get_stream_uri_and_nvr_multi_channel_expansion(tmp_path: Path):
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from services.cctv_wall import query_onvif_stream_uris
+
+    class _MockOnvifHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length).decode("utf-8", errors="ignore")
+            host_port = f"127.0.0.1:{self.server.server_address[1]}"
+            if "GetCapabilities" in body:
+                xml = (
+                    '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" '
+                    'xmlns:tt="http://www.onvif.org/ver10/schema">'
+                    f"<s:Body><Capabilities><tt:Media><tt:XAddr>http://{host_port}/onvif/media</tt:XAddr></tt:Media></Capabilities></s:Body>"
+                    "</s:Envelope>"
+                )
+            elif "GetProfiles" in body:
+                xml = (
+                    '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" '
+                    'xmlns:trt="http://www.onvif.org/ver10/media/wsdl" '
+                    'xmlns:tt="http://www.onvif.org/ver10/schema">'
+                    "<s:Body><trt:GetProfilesResponse>"
+                    '<trt:Profiles token="ch1_main"><tt:Name>CH1_Main</tt:Name><tt:VideoSourceConfiguration><tt:SourceToken>src1</tt:SourceToken></tt:VideoSourceConfiguration><tt:VideoEncoderConfiguration><tt:Resolution><tt:Width>1920</tt:Width></tt:Resolution></tt:VideoEncoderConfiguration></trt:Profiles>'
+                    '<trt:Profiles token="ch1_sub"><tt:Name>CH1_Sub</tt:Name><tt:VideoSourceConfiguration><tt:SourceToken>src1</tt:SourceToken></tt:VideoSourceConfiguration><tt:VideoEncoderConfiguration><tt:Resolution><tt:Width>640</tt:Width></tt:Resolution></tt:VideoEncoderConfiguration></trt:Profiles>'
+                    '<trt:Profiles token="ch2_sub"><tt:Name>CH2_Sub</tt:Name><tt:VideoSourceConfiguration><tt:SourceToken>src2</tt:SourceToken></tt:VideoSourceConfiguration><tt:VideoEncoderConfiguration><tt:Resolution><tt:Width>640</tt:Width></tt:Resolution></tt:VideoEncoderConfiguration></trt:Profiles>'
+                    "</trt:GetProfilesResponse></s:Body></s:Envelope>"
+                )
+            else:
+                tok = "ch2" if "ch2_sub" in body else "ch1"
+                xml = (
+                    '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" '
+                    'xmlns:trt="http://www.onvif.org/ver10/media/wsdl" '
+                    'xmlns:tt="http://www.onvif.org/ver10/schema">'
+                    f"<s:Body><trt:GetStreamUriResponse><trt:MediaUri><tt:Uri>rtsp://192.168.1.99:554/{tok}_sub</tt:Uri></trt:MediaUri></trt:GetStreamUriResponse></s:Body>"
+                    "</s:Envelope>"
+                )
+            self.send_response(200)
+            self.send_header("Content-Type", "application/soap+xml")
+            self.end_headers()
+            self.wfile.write(xml.encode("utf-8"))
+
+        def log_message(self, *args):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), _MockOnvifHandler)
+    port = srv.server_address[1]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        uris = query_onvif_stream_uris(f"http://127.0.0.1:{port}/onvif/device", "admin", "secret123", timeout=2.0)
+        assert len(uris) == 2
+        # Must prefer sub-stream (640px) over main-stream (1920px) for src1, plus src2
+        assert uris[0][1].endswith("/ch1_sub")
+        assert uris[1][1].endswith("/ch2_sub")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    # Test NVR multi-channel expansion across brands (Hikvision 8ch + Dahua 4ch)
+    db = WorkbenchDB(tmp_path / "nvr.db")
+    svc = CCTVWallService(db)
+    hik = svc.expand_nvr_channels("192.168.1.200", channel_count=8, brand="hikvision", username="admin", password="pw", try_onvif=False)
+    assert len(hik) == 8
+    assert hik[0]["stream_url"].endswith("/Streaming/Channels/102")
+    assert hik[7]["stream_url"].endswith("/Streaming/Channels/802")
+
+    dh = svc.expand_nvr_channels("192.168.1.201", channel_count=4, brand="dahua", username="admin", password="pw", try_onvif=False)
+    assert len(dh) == 4
+    assert "channel=4&subtype=1" in dh[3]["stream_url"]

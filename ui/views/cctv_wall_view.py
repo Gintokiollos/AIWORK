@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 
 from services.cctv_wall import (
     CCTVWallService,
+    NVR_BRAND_TEMPLATES,
     ScreenAllocation,
     build_candidate_rtsp_urls,
     build_stream_url,
@@ -486,7 +487,8 @@ class CCTVWallView(BaseModuleView):
         btn_more = QPushButton("⋯ 更多操作")
         btn_more.setProperty("ghost", True)
         menu = QMenu(self)
-        menu.addAction("手動新增監控鏡頭…", self._on_add_camera)
+        menu.addAction("批量接入 NVR 錄影主機（多路展開）…", self._on_add_nvr)
+        menu.addAction("手動新增單支監控鏡頭…", self._on_add_camera)
         menu.addAction("設定區網鏡頭預設帳密…", self._on_default_creds)
         menu.addAction("載入 10 支鏡頭示範牆", lambda: self._on_load_demo(10))
         menu.addAction("載入 4 支鏡頭示範牆（1分4）", lambda: self._on_load_demo(4))
@@ -739,6 +741,61 @@ class CCTVWallView(BaseModuleView):
             if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
                 cfg.save_to_env()
             self.status_message.emit("已保存區網鏡頭預設帳密，之後自動搜尋會自動套用。")
+
+    def _on_add_nvr(self) -> None:
+        cfg = self.service.config
+        dlg = QDialog(self)
+        dlg.setWindowTitle("批量接入 NVR 錄影主機（多路展開）")
+        dlg.resize(410, 270)
+        lay = QVBoxLayout(dlg)
+        form = QFormLayout()
+        ip_edit = QLineEdit()
+        ip_edit.setPlaceholderText("例如：192.168.1.200")
+        brand_combo = QComboBox()
+        for key, (label, _tpl) in NVR_BRAND_TEMPLATES.items():
+            brand_combo.addItem(label, key)
+        ch_combo = QComboBox()
+        ch_combo.setEditable(True)
+        ch_combo.addItems(["4", "8", "10", "16", "32"])
+        ch_combo.setCurrentText("8")
+        prefix_edit = QLineEdit("NVR")
+        user_edit = QLineEdit(cfg.cctv_default_user if cfg else "")
+        user_edit.setPlaceholderText("預設套用系統已存帳號（例如 admin）")
+        pass_edit = QLineEdit(cfg.cctv_default_password if cfg else "")
+        pass_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        pass_edit.setPlaceholderText("預設套用系統已存密碼（加密保存）")
+
+        form.addRow("NVR 主機 IP*：", ip_edit)
+        form.addRow("主機品牌：", brand_combo)
+        form.addRow("展開通道數：", ch_combo)
+        form.addRow("名稱前綴：", prefix_edit)
+        form.addRow("帳號：", user_edit)
+        form.addRow("密碼：", pass_edit)
+        lay.addLayout(form)
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        btns.accepted.connect(dlg.accept)
+        btns.rejected.connect(dlg.reject)
+        lay.addWidget(btns)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        ip = ip_edit.text().strip()
+        if not ip:
+            show_friendly_error(self, "未填寫 IP", "請填寫 NVR 主機 IP 位址。")
+            return
+        try:
+            cnt = max(1, min(64, int(ch_combo.currentText().strip() or "8")))
+        except ValueError:
+            cnt = 8
+        added = self.service.expand_nvr_channels(
+            ip=ip,
+            channel_count=cnt,
+            brand=str(brand_combo.currentData() or "hikvision"),
+            username=user_edit.text().strip(),
+            password=pass_edit.text().strip(),
+            name_prefix=prefix_edit.text().strip() or "NVR",
+        )
+        self.on_refresh()
+        self.status_message.emit(f"已展開 NVR（{ip}）共 {len(added)} 路監控通道，點「一鍵分配到全部螢幕」即可顯示。")
 
     def _on_add_camera(self) -> None:
         dlg = _AddCameraDialog(self)
