@@ -82,7 +82,7 @@
     <button type="button" class="scan-btn" onclick="openQrScanner()">📷 打開相機掃描公司二維碼</button>
     <div class="bind-or">── 或手動輸入公司綁定碼 ──</div>
     <input id="bindCodeInput" class="code-input" placeholder="公司綁定碼（如 AIWORK88）" maxlength="20">
-    <input id="bindWorkerInput" class="name-input" placeholder="您的姓名（選填，可進入後再點選）" maxlength="30">
+    <input id="bindWorkerInput" class="name-input" placeholder="請輸入您的姓名（必填）" maxlength="30" required>
     <button class="bind-btn" onclick="doBind()">綁定公司並開始上班</button>
     <div id="bindErr" class="bind-err"></div>
     <div class="bind-tip">💡 免帳號、免密碼、免設定伺服器。<br>只要有 4G / 5G 網路即可即時拍照上傳多張完工照。</div>
@@ -110,18 +110,19 @@
       <div class="sub"><span id="connDot" class="conn-dot"></span><span id="compSub">連線雲端同步中…</span></div>
     </div>
     <div class="hdr-right">
-      <button class="pill-btn" id="workerPill" onclick="toggleIdentityCard()">👤 選擇身分</button>
+      <button class="pill-btn" id="workerPill" onclick="toggleIdentityCard()">✏️ 改名</button>
       <button class="pill-btn" onclick="unbindCompany()">切換公司</button>
     </div>
   </header>
 
   <main>
     <div id="identityCard" class="card id-card hidden">
-      <div class="title" style="color:#0F766E;">👋 請選擇您的姓名（確認打卡與請假身分）</div>
+      <div class="title" style="color:#0F766E;">✏️ 修改或點選您的正確姓名</div>
+      <div style="font-size:12.5px;color:#475569;margin-top:4px;">輸錯字可隨時在這裡更正，或直接點選下方公司名單：</div>
       <div id="workerChips" class="chip-row"></div>
       <div style="display:flex;gap:8px;margin-top:10px;">
-        <input id="customWorkerInput" placeholder="或直接輸入您的姓名…" style="margin-bottom:0;flex:1;">
-        <button class="btn-teal" style="flex:0 0 auto;padding:10px 16px;" onclick="confirmCustomWorker()">確認</button>
+        <input id="customWorkerInput" placeholder="輸入您的正確姓名…" style="margin-bottom:0;flex:1;font-size:16px;">
+        <button class="btn-teal" style="flex:0 0 auto;padding:10px 16px;" onclick="confirmCustomWorker()">儲存改名</button>
       </div>
     </div>
 
@@ -292,9 +293,11 @@ function setWorkerIdentity(name) {
     if (currentWorker) localStorage.setItem('aiwork_worker_name', currentWorker);
     else localStorage.removeItem('aiwork_worker_name');
   } catch (e) {}
-  document.getElementById('workerPill').textContent = currentWorker ? ('👤 ' + currentWorker) : '👤 選擇身分';
+  document.getElementById('workerPill').textContent = currentWorker ? ('✏️ 改名：' + currentWorker) : '✏️ 設定姓名';
   if (currentWorker) {
     document.getElementById('identityCard').classList.add('hidden');
+    document.getElementById('customWorkerInput').value = currentWorker;
+    document.getElementById('bindWorkerInput').value = currentWorker;
     document.getElementById('insReporter').value = currentWorker;
     const sel = document.getElementById('lvEmpSelect');
     let matched = false;
@@ -312,14 +315,20 @@ function setWorkerIdentity(name) {
 }
 
 function toggleIdentityCard() {
-  document.getElementById('identityCard').classList.toggle('hidden');
+  const card = document.getElementById('identityCard');
+  card.classList.toggle('hidden');
+  if (!card.classList.contains('hidden')) {
+    const inp = document.getElementById('customWorkerInput');
+    inp.value = currentWorker || '';
+    inp.focus();
+  }
 }
 
 function confirmCustomWorker() {
   const v = (document.getElementById('customWorkerInput').value || '').trim();
-  if (!v) { showToast('請輸入您的姓名'); return; }
+  if (!v) { showToast('請輸入您的正確姓名'); return; }
   setWorkerIdentity(v);
-  showToast('✅ 已設定身分：' + v);
+  showToast('✅ 姓名已更正為：' + v);
 }
 
 function renderWorkerChips() {
@@ -467,14 +476,21 @@ function connectCloud(code, cloudCfg) {
   });
 }
 
-function doBind(codeOverride, cloudOverride) {
+function doBind(codeOverride, cloudOverride, allowMissingName) {
   const errEl = document.getElementById('bindErr');
+  errEl.style.color = '#DC2626';
   errEl.textContent = '';
   const rawCode = (codeOverride !== undefined ? codeOverride : document.getElementById('bindCodeInput').value).trim().toUpperCase();
-  if (!rawCode) { errEl.textContent = '請輸入公司綁定碼（向主管索取）'; return; }
+  if (!rawCode) { errEl.textContent = '請輸入公司綁定碼（或掃描主管電腦二維碼）'; return; }
 
   const typedWorker = (document.getElementById('bindWorkerInput').value || '').trim();
-  if (typedWorker) setWorkerIdentity(typedWorker);
+  const effectiveWorker = typedWorker || currentWorker;
+  if (!effectiveWorker && !allowMissingName) {
+    errEl.textContent = '請先輸入您的姓名（必填，進入後隨時可改名）';
+    document.getElementById('bindWorkerInput').focus();
+    return;
+  }
+  if (effectiveWorker) setWorkerIdentity(effectiveWorker);
 
   const cfgToUse = cloudOverride !== undefined ? cloudOverride : activeCloudCfg;
   try {
@@ -672,8 +688,15 @@ function applyScannedQrText(rawText) {
       closeQrScanner();
       activeCloudCfg = decoded.b ? decoded : null;
       document.getElementById('bindCodeInput').value = String(decoded.c).toUpperCase();
-      showToast('✅ 掃碼成功！正在綁定公司…');
-      doBind(decoded.c, activeCloudCfg);
+      if ((document.getElementById('bindWorkerInput').value || '').trim() || currentWorker) {
+        showToast('✅ 掃碼成功！正在綁定公司…');
+        doBind(decoded.c, activeCloudCfg);
+      } else {
+        const errEl = document.getElementById('bindErr');
+        errEl.style.color = '#0F766E';
+        errEl.textContent = '✅ 掃碼成功！請輸入您的姓名後點「綁定公司並開始上班」。';
+        document.getElementById('bindWorkerInput').focus();
+      }
       return true;
     }
   }
@@ -683,8 +706,15 @@ function applyScannedQrText(rawText) {
     closeQrScanner();
     document.getElementById('bindCodeInput').value = cleanCode;
     activeCloudCfg = null;
-    showToast('✅ 掃碼成功！綁定碼：' + cleanCode);
-    doBind(cleanCode, null);
+    if ((document.getElementById('bindWorkerInput').value || '').trim() || currentWorker) {
+      showToast('✅ 掃碼成功！綁定碼：' + cleanCode);
+      doBind(cleanCode, null);
+    } else {
+      const errEl = document.getElementById('bindErr');
+      errEl.style.color = '#0F766E';
+      errEl.textContent = '✅ 掃碼成功（' + cleanCode + '）！請輸入您的姓名後點「綁定公司並開始上班」。';
+      document.getElementById('bindWorkerInput').focus();
+    }
     return true;
   }
   return false;
@@ -800,7 +830,14 @@ document.getElementById('lvEnd').value = todayStr;
     if (decoded && decoded.c) {
       activeCloudCfg = decoded.b ? decoded : null;
       document.getElementById('bindCodeInput').value = String(decoded.c).toUpperCase();
-      doBind(decoded.c, activeCloudCfg);
+      if (currentWorker) {
+        doBind(decoded.c, activeCloudCfg);
+      } else {
+        const errEl = document.getElementById('bindErr');
+        errEl.style.color = '#0F766E';
+        errEl.textContent = '✅ 已讀取公司二維碼，請輸入您的姓名後點「綁定公司並開始上班」。';
+        document.getElementById('bindWorkerInput').focus();
+      }
       return;
     }
   }
@@ -808,7 +845,14 @@ document.getElementById('lvEnd').value = todayStr;
     const c = String(hash.get('c')).toUpperCase();
     document.getElementById('bindCodeInput').value = c;
     activeCloudCfg = null;
-    doBind(c, null);
+    if (currentWorker) {
+      doBind(c, null);
+    } else {
+      const errEl = document.getElementById('bindErr');
+      errEl.style.color = '#0F766E';
+      errEl.textContent = '✅ 已讀取公司綁定碼（' + c + '），請輸入您的姓名後點「綁定公司並開始上班」。';
+      document.getElementById('bindWorkerInput').focus();
+    }
     return;
   }
 
