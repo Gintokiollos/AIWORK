@@ -110,7 +110,7 @@ class MainWindow(QMainWindow):
         # Sliding-session restoration & update check (skip background network in offscreen tests)
         if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
             if self.config.is_idle_expired():
-                self._set_task_status("您已長時間未使用本系統，請確認設定後再重新啟動手機端同步。")
+                self._set_task_status("您已長時間未使用本系統，請確認設定後再重新開啟手機打卡。")
             else:
                 self.config.touch_activity(save=True)
                 if self.config.mobile_sync_enabled and hasattr(self, "dispatch_view"):
@@ -167,7 +167,7 @@ class MainWindow(QMainWindow):
             ("企業知識庫", "讀入公司文件並依原文出處精準問答"),
             ("歷史工作紀錄", "追蹤所有成品歷程，雙擊直接開啟"),
             ("人力資源管理", "員工名冊、職安卡／藍卡到期預警、請假審批、薪資精算與 AI 招聘"),
-            ("外勤派班與照片打卡", "清潔／外勤排班、員工到場與完工照片打卡驗收（預留 Server／域名同步接口）"),
+            ("外勤派班與照片打卡", "清潔／外勤排班、員工手機掃碼拍照打卡與主管驗收"),
         ]
         self._sidebar_icon_names = [
             "home", "quote", "radar", "video", "blueprint", "folder", "book", "history", "users", "map_pin",
@@ -182,7 +182,7 @@ class MainWindow(QMainWindow):
             "企業知識庫：讀入公司文件並以白話提問附原文出處",
             "工作紀錄：查看歷史輸出並雙擊開啟檔案",
             "人力資源：員工名冊、職安卡／藍卡到期預警、請假審批、薪資試算與 AI 履歷篩選",
-            "外勤派班打卡：清潔／外勤排班、員工上傳照片打卡與主管驗收（支援預留伺服器同步接口）",
+            "外勤派班打卡：清潔／外勤排班、員工手機拍照打卡與主管驗收",
         ]
         # Grouped sidebar structure: (section_label_or_None, list of stack_indices or "settings")
         self._sidebar_groups: list[tuple[str | None, list[int | str]]] = [

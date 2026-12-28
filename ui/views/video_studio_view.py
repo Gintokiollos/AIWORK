@@ -275,13 +275,13 @@ class VideoStudioView(BaseModuleView):
         is_live = self.service.video_adapter.is_live
         model_name = self.service.video_adapter.config.video_model_name or "影片生成模型"
         export_btn_label = (
-            "2. 調用 AI 模型生成影片" if is_live else "2. 匯出分鏡與 Prompt 製作包"
+            "2. 一鍵生成 AI 影片" if is_live else "2. 匯出分鏡腳本與製作包"
         )
         self.btn_video.setText(export_btn_label)
         self.btn_video.setToolTip(
-            f"調用 API 影片生成模型（{model_name}）生成真實 AI 影片並自動下載成 MP4"
+            "使用 AI 自動生成影片並下載成 MP4"
             if is_live
-            else "請先在系統設定填入 API 金鑰與影片模型名稱以啟用 AI 生成影片"
+            else "請先在系統設定啟用 AI 影片功能"
         )
         self.step_guide.setText(
             f"操作步驟：1. 左側填寫主題（或由「標書情報」一鍵送入素材）並產生分鏡  →  "
@@ -635,7 +635,7 @@ class VideoStudioView(BaseModuleView):
         elif res.status == "error_degraded":
             show_friendly_error(
                 self,
-                "AI 影片生成 API 回傳異常",
+                "AI 影片生成失敗",
                 res.message,
                 f"已為您保留完整分鏡與 Prompt 製作包：{res.pack_md_path}\n請檢查系統設定中的 API 網址、金鑰餘額與影片模型名稱是否支援影片生成路由。",
             )

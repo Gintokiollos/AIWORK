@@ -388,7 +388,7 @@ function applyCompanyProfile(prof) {
   document.documentElement.style.setProperty('--brand', theme.brand_color || '#0F2A4A');
   document.documentElement.style.setProperty('--accent', theme.accent_color || '#2563EB');
   document.getElementById('compTitle').textContent = prof.company_name || 'AIWORK 員工手機端';
-  document.getElementById('compSub').textContent = `${prof.industry_label || '企業'} · 4G/5G 即時同步`;
+  document.getElementById('compSub').textContent = `${prof.industry_label || '企業'} · 線上打卡中`;
 
   const allowedTabs = ['dispatch', 'inspect', 'certs', 'leave'];
   const rawTabs = Array.isArray(theme.tabs) && theme.tabs.length ? theme.tabs : allowedTabs;
@@ -438,13 +438,13 @@ function connectCloud(code, cloudCfg) {
   document.getElementById('bindScreen').classList.add('hidden');
   document.getElementById('appShell').classList.remove('hidden');
   document.getElementById('compTitle').textContent = `綁定碼：${normCode}`;
-  document.getElementById('compSub').textContent = '正在連線公司雲端…';
+  document.getElementById('compSub').textContent = '連線公司中…';
   document.getElementById('connDot').classList.remove('ok');
 
   mqttClient = mqtt.connect(wsUrl, opts);
   mqttClient.on('connect', () => {
     document.getElementById('connDot').classList.add('ok');
-    document.getElementById('compSub').textContent = '已連線 4G/5G 同步中';
+    document.getElementById('compSub').textContent = '已連線公司';
     mqttClient.subscribe([
       mqttPrefix + '/profile',
       mqttPrefix + '/dispatches',

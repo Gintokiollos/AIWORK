@@ -349,11 +349,11 @@ class FieldDispatchView(BaseModuleView):
 
         root.addWidget(
             create_step_guide(
-                "外勤派班與照片打卡：點綠色「啟動手機端同步」，讓員工掃描「員工綁定 QR Code」或輸入公司綁定碼，即可透過 4G/5G 拍照上傳多張完工照。"
+                "外勤派班與照片打卡：點綠色「開啟手機打卡」，讓員工掃描「員工綁定 QR Code」或輸入公司碼，即可用手機拍照上傳多張完工照。"
             )
         )
 
-        # ---- Top Bar: Simple QR & Cloud Sync controls ----
+        # ---- Top Bar: Simple QR & Mobile Check-in controls ----
         bar = FlowLayout(h_spacing=8, v_spacing=6)
 
         btn_new = QPushButton("新增派班任務")
@@ -361,16 +361,16 @@ class FieldDispatchView(BaseModuleView):
         btn_new.clicked.connect(self._on_new_dispatch)
         bar.addWidget(btn_new)
 
-        self.btn_mqtt_sync = QPushButton("啟動手機端同步")
+        self.btn_mqtt_sync = QPushButton("開啟手機打卡")
         self.btn_mqtt_sync.setCheckable(True)
         self.btn_mqtt_sync.setProperty("teal", True)
-        self.btn_mqtt_sync.setToolTip("啟動 4G/5G 雲端同步，與員工手機即時互傳派班、多張完工照與請假")
+        self.btn_mqtt_sync.setToolTip("開啟後，員工手機就能即時收到派班並拍照回傳完工照")
         self.btn_mqtt_sync.toggled.connect(self._on_toggle_mqtt)
         bar.addWidget(self.btn_mqtt_sync)
 
         self.btn_show_qr = QPushButton("員工綁定 QR Code")
         self.btn_show_qr.setProperty("ghost", True)
-        self.btn_show_qr.setToolTip("顯示公司專屬二維碼與綁定碼，讓清潔／外勤員工一掃即綁定")
+        self.btn_show_qr.setToolTip("顯示公司專屬二維碼與公司碼，讓清潔／外勤員工一掃即綁定")
         self.btn_show_qr.clicked.connect(self._on_show_bind_qr)
         bar.addWidget(self.btn_show_qr)
 
@@ -378,7 +378,7 @@ class FieldDispatchView(BaseModuleView):
         btn_more.setProperty("ghost", True)
         menu = QMenu(self)
         menu.addAction("複製員工直連網址", self._on_copy_mqtt_mobile_url)
-        menu.addAction("立即同步最新派班至手機", self.publish_mqtt_if_connected)
+        menu.addAction("重新發送派班給員工", self.publish_mqtt_if_connected)
         menu.addSeparator()
         menu.addAction("本機上傳到場打卡照（可多選）…", lambda: self._on_upload_photo("checkin"))
         menu.addAction("本機上傳完工驗收照（可多選）…", lambda: self._on_upload_photo("checkout"))
@@ -552,19 +552,19 @@ class FieldDispatchView(BaseModuleView):
         code = self.service.config.company_bind_code or "AIWORK88"
         if self._mqtt_sync.is_connected:
             self.sync_badge.setObjectName("OnlineBadgeOn")
-            self.sync_badge.setText(f"手機端已連線 ｜ 綁定碼：{code}")
+            self.sync_badge.setText(f"手機打卡已開啟 ｜ 公司碼：{code}")
         else:
             self.sync_badge.setObjectName("OnlineBadgeOff")
-            self.sync_badge.setText(f"待啟動同步 ｜ 綁定碼：{code}")
+            self.sync_badge.setText(f"手機打卡未開啟 ｜ 公司碼：{code}")
         self.sync_badge.style().unpolish(self.sync_badge)
         self.sync_badge.style().polish(self.sync_badge)
 
     def _on_mqtt_status_changed(self, connected: bool, msg: str) -> None:
         self._refresh_sync_badge()
         if not connected and self.btn_mqtt_sync.isChecked():
-            self.btn_mqtt_sync.setText("連線中斷（重連中…）")
+            self.btn_mqtt_sync.setText("網路中斷（重連中…）")
         elif connected and self.btn_mqtt_sync.isChecked():
-            self.btn_mqtt_sync.setText("停止手機端同步")
+            self.btn_mqtt_sync.setText("關閉手機打卡")
         if msg:
             self.status_message.emit(msg)
 
@@ -573,35 +573,35 @@ class FieldDispatchView(BaseModuleView):
             if self._mqtt_worker is not None and self._mqtt_worker.isRunning():
                 return
             self.btn_mqtt_sync.setEnabled(False)
-            self.btn_mqtt_sync.setText("啟動雲端同步中…")
+            self.btn_mqtt_sync.setText("開啟中…")
             worker = TaskWorker(self._mqtt_sync.start, pass_callbacks=False)
             self._mqtt_worker = worker
 
             def _done(res: object) -> None:
-                ok, msg = res if isinstance(res, tuple) and len(res) == 2 else (False, "雲端同步連線異常")
+                ok, msg = res if isinstance(res, tuple) and len(res) == 2 else (False, "無法連線，請檢查網路")
                 self.btn_mqtt_sync.setEnabled(True)
                 if ok:
-                    self.btn_mqtt_sync.setText("停止手機端同步")
+                    self.btn_mqtt_sync.setText("關閉手機打卡")
                     self.service.config.mobile_sync_enabled = True
                     self.service.config.touch_activity(save=os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen")
                     self._refresh_sync_badge()
-                    self.status_message.emit(str(msg))
+                    self.status_message.emit("手機打卡已開啟，員工可開始拍照回傳。")
                 else:
                     self.btn_mqtt_sync.blockSignals(True)
                     self.btn_mqtt_sync.setChecked(False)
-                    self.btn_mqtt_sync.setText("啟動手機端同步")
+                    self.btn_mqtt_sync.setText("開啟手機打卡")
                     self.btn_mqtt_sync.blockSignals(False)
                     self._refresh_sync_badge()
-                    show_friendly_error(self, "無法啟動手機端同步", str(msg))
+                    show_friendly_error(self, "無法開啟手機打卡", str(msg))
 
             def _err(err_msg: str) -> None:
                 self.btn_mqtt_sync.setEnabled(True)
                 self.btn_mqtt_sync.blockSignals(True)
                 self.btn_mqtt_sync.setChecked(False)
-                self.btn_mqtt_sync.setText("啟動手機端同步")
+                self.btn_mqtt_sync.setText("開啟手機打卡")
                 self.btn_mqtt_sync.blockSignals(False)
                 self._refresh_sync_badge()
-                show_friendly_error(self, "無法啟動手機端同步", err_msg)
+                show_friendly_error(self, "無法開啟手機打卡", err_msg)
 
             worker.finished_ok.connect(_done)
             worker.failed.connect(_err)
@@ -617,7 +617,7 @@ class FieldDispatchView(BaseModuleView):
         self.btn_mqtt_sync.setEnabled(True)
         self.btn_mqtt_sync.blockSignals(True)
         self.btn_mqtt_sync.setChecked(False)
-        self.btn_mqtt_sync.setText("啟動手機端同步")
+        self.btn_mqtt_sync.setText("開啟手機打卡")
         self.btn_mqtt_sync.blockSignals(False)
         self._refresh_sync_badge()
 
@@ -725,8 +725,7 @@ class FieldDispatchView(BaseModuleView):
             f"指派員工：{t['assignee_name']} ｜ 狀態：{t['status']}\n"
             f"作業時段：{t.get('task_date', '')} {t.get('time_slot', '')}\n"
             f"作業項目：{t.get('service_item', '')}\n"
-            f"打卡時間：到場 {in_t} ／ 完工 {out_t}\n"
-            f"同步來源：{t.get('sync_state', '本機儲存')}"
+            f"打卡時間：到場 {in_t} ／ 完工 {out_t}"
         )
 
     def _on_row_selected(self, row: int) -> None:
