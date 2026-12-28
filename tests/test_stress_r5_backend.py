@@ -2,8 +2,7 @@
 
 Targets subtle bugs, crashes, race conditions, security/injection issues,
 and edge-case math errors across:
-- core/lan_mobile_server.py
-- core/remote_sync.py
+- core/mqtt_sync.py
 - core/file_parsers.py
 - core/db.py
 - core/config.py
@@ -32,10 +31,9 @@ from docx import Document
 from core.config import AppConfig
 from core.db import WorkbenchDB
 from core.file_parsers import convert_legacy_doc_to_docx, parse_document
-from core.lan_mobile_server import LanMobileServer
 from core.llm_adapter import LLMAdapter
+from core.mqtt_sync import MqttSyncClient
 from core.paths import get_data_dir
-from core.remote_sync import RemoteSyncClient, SyncResult
 from services.field_dispatch import FieldDispatchService
 from services.hr_service import HRService
 from services.quote_generator import QuoteGeneratorService
@@ -66,146 +64,58 @@ def _get_status(url: str) -> tuple[int, bytes]:
 
 
 # ---------------------------------------------------------------------------
-# 1. LAN Mobile Server: missing/deleted task_id, huge Content-Length (>25MB),
-#    null byte in /photos/, remote URL in checkin_photo, blank bind code
+# 1. MQTT Sync: missing task_id must not leak orphaned photos; empty base64 rejected
 # ---------------------------------------------------------------------------
-def test_lan_server_missing_task_returns_404_and_no_orphan_photo(
+def test_mqtt_missing_task_and_empty_base64_no_orphan_photo(
     temp_db: WorkbenchDB, mock_config: AppConfig
 ):
-    srv = LanMobileServer(temp_db, mock_config, host="127.0.0.1", port=0)
-    srv.start()
-    try:
-        base = srv.local_url
-        photo_dir = get_data_dir() / "checkins"
-        before_files = set(photo_dir.glob("task999888_*")) if photo_dir.exists() else set()
+    client = MqttSyncClient(temp_db, mock_config)
+    prefix = client.topic_prefix
+    photo_dir = get_data_dir() / "checkins"
+    before_files = set(photo_dir.glob("mqtt_task999888_*")) if photo_dir.exists() else set()
 
-        b64_img = "data:image/png;base64," + base64.b64encode(_TINY_PNG).decode("ascii")
-        code, body = _post_raw(
-            f"{base}/api/v1/checkin",
-            json.dumps({"task_id": 999888, "kind": "checkin", "photo_base64": b64_img}).encode(),
-        )
-        assert code == 404, f"Expected 404 for nonexistent task_id, got {code}: {body}"
-        after_files = set(photo_dir.glob("task999888_*")) if photo_dir.exists() else set()
-        assert after_files == before_files, "Orphaned photo leaked to disk for nonexistent task_id!"
-    finally:
-        srv.stop()
-
-
-def test_lan_server_huge_payload_header_and_null_byte_photo_and_remote_url(
-    temp_db: WorkbenchDB, mock_config: AppConfig
-):
-    # Insert a task whose checkin_photo is a remote https:// URL (as synced from RemoteSyncClient)
-    tid = temp_db.add_field_dispatch(
-        {
-            "task_date": "2026-12-25",
-            "site_name": "遠端同步點位",
-            "assignee_name": "測試員",
-            "checkin_photo": "https://cdn.example.com/photos/task1.jpg",
-            "checkout_photo": "bad\x00path.jpg",
-        }
+    b64_img = "data:image/png;base64," + base64.b64encode(_TINY_PNG).decode("ascii")
+    ok = client.handle_incoming_message(
+        f"{prefix}/up/checkin",
+        json.dumps({"task_id": 999888, "kind": "checkin", "photo_base64": b64_img}).encode(),
     )
-    assert tid > 0
+    assert ok is False
+    after_files = set(photo_dir.glob("mqtt_task999888_*")) if photo_dir.exists() else set()
+    assert after_files == before_files, "Orphaned photo leaked to disk for nonexistent task_id!"
 
-    # Whitespace-only bind code must fall back to AIWORK88, never allow empty code bypass
-    mock_config.company_bind_code = "   "
-
-    srv = LanMobileServer(temp_db, mock_config, host="127.0.0.1", port=0)
-    srv.start()
-    try:
-        base = srv.local_url
-
-        # 1. Huge Content-Length header (>25MB) must return 400 cleanly without reading 30MB
-        conn = http.client.HTTPConnection("127.0.0.1", srv.actual_port, timeout=5)
-        conn.putrequest("POST", "/api/v1/checkin")
-        conn.putheader("Content-Type", "application/json")
-        conn.putheader("Content-Length", str(30 * 1024 * 1024))
-        conn.endheaders()
-        resp = conn.getresponse()
-        assert resp.status == 400
-        conn.close()
-
-        # 2. Null byte in /photos/ must return 404 cleanly (never drop connection / crash handler)
-        code, _ = _get_status(f"{base}/photos/evil%00.jpg")
-        assert code == 404
-
-        # 3. /api/v1/dispatches with remote https:// and null-byte photo paths must return 200 cleanly
-        code, raw = _get_status(f"{base}/api/v1/dispatches")
-        assert code == 200
-        data = json.loads(raw.decode("utf-8"))
-        assert len(data["tasks"]) == 1
-
-        # 4. Whitespace-only company_bind_code must NOT accept empty ?code=
-        code, _ = _get_status(f"{base}/api/v1/profile?code=")
-        assert code == 403
-        code, _ = _get_status(f"{base}/api/v1/profile?code=AIWORK88")
-        assert code == 200
-
-        # 5. Whitespace-only emp_id on /api/v1/leaves must fall back to MOBILE
-        code, body = _post_raw(
-            f"{base}/api/v1/leaves",
-            json.dumps({"emp_id": "   ", "emp_name": "張三", "days": 1}).encode(),
-        )
-        assert code == 200
-        leaves = temp_db.list_hr_leaves(5)
-        assert leaves[0]["emp_id"] == "MOBILE"
-    finally:
-        srv.stop()
-
-
-# ---------------------------------------------------------------------------
-# 2. RemoteSyncClient: SSRF / file:// scheme block & null checkins payload
-# ---------------------------------------------------------------------------
-def test_remote_sync_blocks_non_http_schemes_and_handles_null_checkins(mock_config: AppConfig, tmp_path: Path):
-    secret_file = tmp_path / "secret.json"
-    secret_file.write_text('{"status":"leaked"}', encoding="utf-8")
-
-    # file:// SSRF must be rejected before urllib opens the local file
-    mock_config.sync_server_url = secret_file.resolve().as_uri()
-    client = RemoteSyncClient(mock_config)
-    res = client.health_check()
-    assert res.ok is False
-    assert "leaked" not in str(res.data)
-    assert "leaked" not in res.message
-
-    # ftp:// and CRLF injection must also be rejected
-    for bad_url in ("ftp://example.com", "http://example.com\r\nX-Injected: 1", "javascript:alert(1)"):
-        mock_config.sync_server_url = bad_url
-        r = RemoteSyncClient(mock_config).health_check()
-        assert r.ok is False
-
-    # Valid http URL returning {"checkins": null} must not crash with TypeError
-    mock_config.sync_server_url = "https://sync.example.com"
-    client_ok = RemoteSyncClient(mock_config)
-    with patch.object(client_ok, "_request_json", return_value=(200, {"checkins": None})):
-        pull_res = client_ok.pull_mobile_checkins()
-        assert pull_res.ok is True
+    # Empty base64 payload must not create 0-byte photo files
+    ok_empty = client.handle_incoming_message(
+        f"{prefix}/up/field_report",
+        json.dumps({"site_name": "空照片點", "reporter": "張三", "photo_base64": "data:image/jpeg;base64,"}).encode(),
+    )
+    assert ok_empty is True
+    t_empty = next(t for t in temp_db.list_field_dispatches(10) if t["site_name"] == "空照片點")
+    assert t_empty["checkin_photo"] == ""
 
 
 # ---------------------------------------------------------------------------
 # 3. AppConfig: save/load special chars (#, ", ', \, $VAR), NaN/Inf tax, env isolation
 # ---------------------------------------------------------------------------
 def test_config_save_load_special_chars_and_bounds_and_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    # Ensure no pre-existing env vars interfere
-    for k in ("COMPANY_BIND_CODE", "SYNC_SERVER_URL", "COMPANY_NAME", "DEFAULT_TAX_RATE", "LLM_TIMEOUT_SECONDS"):
+    for k in ("COMPANY_BIND_CODE", "MQTT_BROKER_HOST", "COMPANY_NAME", "DEFAULT_TAX_RATE", "LLM_TIMEOUT_SECONDS"):
         monkeypatch.delenv(k, raising=False)
 
     env1 = tmp_path / "env1.env"
     cfg = AppConfig(
         company_name='ACME #1 "Quote" & $PATH Corp',
         company_bind_code='AB#12"34$USER',
-        sync_server_url='https://sync.example.com/api?k="1"#frag$HOME',
+        mqtt_broker_host='s6c2e6c2.aka.ap-southeast-1.emqxsl.com',
         default_tax_rate=0.08,
     )
     cfg.save_to_env(env1)
 
-    # Clear process env set by save_to_env so AppConfig.load truly reads from env1
-    for k in ("COMPANY_BIND_CODE", "SYNC_SERVER_URL", "COMPANY_NAME", "DEFAULT_TAX_RATE", "LLM_TIMEOUT_SECONDS", "LLM_MAX_RETRIES", "VIDEO_TIMEOUT_SECONDS"):
+    for k in ("COMPANY_BIND_CODE", "MQTT_BROKER_HOST", "COMPANY_NAME", "DEFAULT_TAX_RATE", "LLM_TIMEOUT_SECONDS", "LLM_MAX_RETRIES", "VIDEO_TIMEOUT_SECONDS"):
         monkeypatch.delenv(k, raising=False)
 
     loaded = AppConfig.load(env_path=env1)
     assert loaded.company_name == 'ACME #1 "Quote" & $PATH Corp'
     assert loaded.company_bind_code == 'AB#12"34$USER'
-    assert loaded.sync_server_url == 'https://sync.example.com/api?k="1"#frag$HOME'
+    assert loaded.mqtt_broker_host == 's6c2e6c2.aka.ap-southeast-1.emqxsl.com'
     assert loaded.default_tax_rate == 0.08
 
     # Corrupt/extreme numeric values in .env must be clamped/defaulted safely
@@ -384,22 +294,9 @@ def test_field_dispatch_security_and_edge_cases(
     assert dest.resolve().parent == svc._photo_storage_dir().resolve()
     assert dest.exists()
 
-    # 3. Malformed remote checkins payload must not crash
-    bad_sync = SyncResult(
-        ok=True,
-        mode="remote",
-        message="ok",
-        data={"checkins": [None, "bad", {"task_id": "not-an-int"}, {"task_id": tid, "checkin_type": "checkout", "photo_url": "https://cdn.example.com/out.jpg"}]},
-    )
-    with patch.object(svc.sync_client, "pull_mobile_checkins", return_value=bad_sync):
-        res = svc.pull_remote_checkins()
-        assert res.ok is True
-
-    # Also check {"checkins": None}
-    null_sync = SyncResult(ok=True, mode="remote", message="ok", data={"checkins": None})
-    with patch.object(svc.sync_client, "pull_mobile_checkins", return_value=null_sync):
-        res2 = svc.pull_remote_checkins()
-        assert res2.ok is True
+    # 3. review_task updates local SQLite cleanly
+    ok, msg = svc.review_task(tid, approved=True, note="ok")
+    assert ok is True and "已驗收通過" in msg
 
     # 4. export_completion_report with XML control chars + remote https:// photo URL must not crash
     xlsx_p, html_p = svc.export_completion_report(tmp_path / "dispatch_out")

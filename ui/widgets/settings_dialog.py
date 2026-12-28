@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 
 from core.config import ALL_TOGGLEABLE_MODULES, AppConfig, INDUSTRY_PROFILES
 from core.llm_adapter import LLMAdapter, PRESET_MODEL_CATALOG, categorize_model_ids
-from core.remote_sync import RemoteSyncClient
+from core.mqtt_sync import MqttSyncClient
 from ui.workers import TaskWorker
 
 # Keep detached slow probe threads alive until their finished signal fires
@@ -250,20 +250,29 @@ class SettingsDialog(QDialog):
         self.models_status_lbl.setObjectName("StepGuideLabel")
         it_lay.addWidget(self.models_status_lbl)
 
-        # Reserved Remote Server / Domain Sync API settings for field dispatch & mobile check-in
-        sync_group = QGroupBox("外勤派班／員工手機打卡同步伺服器（選填預留接口）")
-        sync_form = QFormLayout(sync_group)
-        self.sync_url_edit = QLineEdit(config.sync_server_url)
-        self.sync_url_edit.setPlaceholderText("留空＝本機單機模式；日後填入如 https://api.your-domain.com")
-        self.sync_token_edit = QLineEdit(config.sync_api_token)
-        self.sync_token_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self.sync_token_edit.setPlaceholderText("遠端同步 API Bearer Token（將以 DPAPI 加密儲存）")
-        btn_test_sync = QPushButton("測試同步伺服器連線")
-        btn_test_sync.clicked.connect(self._on_test_sync_server)
-        sync_form.addRow("伺服器網址：", self.sync_url_edit)
-        sync_form.addRow("同步 Token：", self.sync_token_edit)
-        sync_form.addRow("", btn_test_sync)
-        it_lay.addWidget(sync_group)
+        # MQTT 4G/5G Cross-Network Sync settings (EMQX Cloud Serverless / HiveMQ)
+        mqtt_group = QGroupBox("MQTT 跨網 4G/5G 手機打卡同步（EMQX Cloud）")
+        mqtt_form = QFormLayout(mqtt_group)
+        self.mqtt_host_edit = QLineEdit(config.mqtt_broker_host)
+        self.mqtt_host_edit.setPlaceholderText("例如：s6c2e6c2.aka.ap-southeast-1.emqxsl.com")
+        self.mqtt_port_edit = QLineEdit(str(config.mqtt_broker_port or 8883))
+        self.mqtt_ws_port_edit = QLineEdit(str(config.mqtt_ws_port or 8084))
+        self.mqtt_user_edit = QLineEdit(config.mqtt_username)
+        self.mqtt_pass_edit = QLineEdit(config.mqtt_password)
+        self.mqtt_pass_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.btn_test_mqtt = QPushButton("測試 MQTT 連線")
+        self.btn_test_mqtt.clicked.connect(self._on_test_mqtt)
+        mqtt_tip = QLabel("安全建議：請於 EMQX 後台為員工建立僅限 aiwork/<公司碼>/# 的受限 ACL 帳號。")
+        mqtt_tip.setWordWrap(True)
+        mqtt_tip.setObjectName("StepGuideLabel")
+        mqtt_form.addRow("Broker 網址：", self.mqtt_host_edit)
+        mqtt_form.addRow("電腦 TLS Port：", self.mqtt_port_edit)
+        mqtt_form.addRow("手機 WSS Port：", self.mqtt_ws_port_edit)
+        mqtt_form.addRow("MQTT 帳號：", self.mqtt_user_edit)
+        mqtt_form.addRow("MQTT 密碼：", self.mqtt_pass_edit)
+        mqtt_form.addRow("", self.btn_test_mqtt)
+        mqtt_form.addRow("", mqtt_tip)
+        it_lay.addWidget(mqtt_group)
 
         tabs.addTab(_wrap_scroll(it_tab), "進階／資訊人員連線設定")
 
@@ -372,8 +381,17 @@ class SettingsDialog(QDialog):
             cfg.enabled_modules = "home"
         else:
             cfg.enabled_modules = ",".join(checked_mods)
-        cfg.sync_server_url = self.sync_url_edit.text().strip()
-        cfg.sync_api_token = self.sync_token_edit.text().strip()
+        cfg.mqtt_broker_host = self.mqtt_host_edit.text().strip()
+        try:
+            cfg.mqtt_broker_port = max(1, min(65535, int(self.mqtt_port_edit.text().strip() or "8883")))
+        except ValueError:
+            cfg.mqtt_broker_port = 8883
+        try:
+            cfg.mqtt_ws_port = max(1, min(65535, int(self.mqtt_ws_port_edit.text().strip() or "8084")))
+        except ValueError:
+            cfg.mqtt_ws_port = 8084
+        cfg.mqtt_username = self.mqtt_user_edit.text().strip()
+        cfg.mqtt_password = self.mqtt_pass_edit.text().strip()
         cfg.update_repo = self.update_repo_edit.text().strip() or cfg.update_repo
         cfg.update_github_token = self.update_token_edit.text().strip()
 
@@ -395,11 +413,37 @@ class SettingsDialog(QDialog):
             self.profile_combo.setCurrentIndex(custom_idx)
             self.profile_combo.blockSignals(False)
 
-    def _on_test_sync_server(self) -> None:
+    def _on_test_mqtt(self) -> None:
         probe = AppConfig()
         self._apply_to_config(probe)
-        res = RemoteSyncClient(probe).health_check()
-        QMessageBox.information(self, "同步伺服器連線狀態", res.message)
+        self.btn_test_mqtt.setEnabled(False)
+        self.btn_test_mqtt.setText("MQTT 連線測試中…")
+        worker = TaskWorker(lambda: MqttSyncClient(None, probe).test_connection(), pass_callbacks=False)
+        _DETACHED_WORKERS.append(worker)
+
+        def _cleanup() -> None:
+            if worker in _DETACHED_WORKERS:
+                _DETACHED_WORKERS.remove(worker)
+
+        def _done(res: object) -> None:
+            _cleanup()
+            self.btn_test_mqtt.setEnabled(True)
+            self.btn_test_mqtt.setText("測試 MQTT 連線")
+            ok, msg = res if isinstance(res, tuple) and len(res) == 2 else (False, "MQTT 測試失敗")
+            if ok:
+                QMessageBox.information(self, "MQTT 連線成功", str(msg))
+            else:
+                QMessageBox.warning(self, "MQTT 連線失敗", str(msg))
+
+        def _err(err_msg: str) -> None:
+            _cleanup()
+            self.btn_test_mqtt.setEnabled(True)
+            self.btn_test_mqtt.setText("測試 MQTT 連線")
+            QMessageBox.warning(self, "MQTT 連線失敗", err_msg)
+
+        worker.finished_ok.connect(_done)
+        worker.failed.connect(_err)
+        worker.start()
 
     def _fetch_models_worker_fn(self, probe: AppConfig) -> tuple[bool, str, dict[str, list[str]]]:
         adapter = LLMAdapter(probe)

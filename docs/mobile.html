@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0F2A4A">
+<title>AIWORK 手機工作台（4G/5G MQTT）</title>
+<style>
+  :root { --brand:#0F2A4A; --accent:#2563EB; --teal:#0D9488; --bg:#F1F5F9; --card:#FFFFFF; --text:#1E293B; --muted:#64748B; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; font-family:-apple-system,"Microsoft JhengHei","PingFang TC",sans-serif; background:var(--bg); color:var(--text); padding-bottom:76px; }
+  header { background:var(--brand); color:#fff; padding:14px 16px; position:sticky; top:0; z-index:10; box-shadow:0 2px 10px rgba(0,0,0,0.15); display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  header h1 { margin:0; font-size:17px; }
+  header .sub { font-size:12px; color:#DBEAFE; margin-top:2px; }
+  .unbind-btn { background:rgba(255,255,255,0.18); color:#fff; border:none; border-radius:8px; padding:6px 10px; font-size:12px; font-weight:700; flex:0 0 auto; cursor:pointer; }
+  main { padding:14px; max-width:560px; margin:0 auto; }
+  .bind-wrap { min-height:86vh; display:flex; align-items:center; justify-content:center; padding:18px; }
+  .bind-card { width:100%; max-width:420px; background:#fff; border-radius:18px; padding:24px 22px; box-shadow:0 10px 30px rgba(15,42,74,0.12); text-align:center; }
+  .bind-card h2 { margin:0 0 6px; color:var(--brand); font-size:21px; }
+  .bind-card p { margin:0 0 16px; color:var(--muted); font-size:13.5px; line-height:1.55; }
+  .code-input { width:100%; text-align:center; font-size:20px; font-weight:800; letter-spacing:2px; text-transform:uppercase; padding:12px; border:2px solid #CBD5E1; border-radius:12px; margin-bottom:10px; }
+  .mqtt-fields { text-align:left; margin-bottom:10px; }
+  .mqtt-fields input { margin:4px 0 8px; padding:9px 11px; font-size:14px; }
+  .card { background:var(--card); border-radius:14px; padding:16px; margin-bottom:14px; box-shadow:0 2px 8px rgba(15,42,74,0.06); }
+  .row-top { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; }
+  .title { font-size:16px; font-weight:800; color:var(--brand); }
+  .badge { font-size:12px; font-weight:700; padding:3px 10px; border-radius:999px; background:#E2E8F0; color:#334155; white-space:nowrap; }
+  .badge.ok { background:#DCFCE7; color:#166534; }
+  .badge.wait { background:#FEF3C7; color:#92400E; }
+  .badge.run { background:#DBEAFE; color:#1D4ED8; }
+  .badge.bad { background:#FEE2E2; color:#991B1B; }
+  .meta { font-size:13.5px; color:var(--muted); margin:4px 0; line-height:1.5; }
+  .btn-row { display:flex; gap:10px; margin-top:12px; }
+  button { flex:1; border:none; border-radius:10px; padding:12px 10px; font-size:15px; font-weight:700; text-align:center; cursor:pointer; }
+  .btn-primary { background:var(--accent); color:#fff; }
+  .btn-teal { background:var(--teal); color:#fff; }
+  .btn-light { background:#E2E8F0; color:var(--brand); }
+  input[type="text"], input[type="password"], input[type="date"], input[type="number"], select, textarea {
+    width:100%; padding:11px 12px; border:1.5px solid #CBD5E1; border-radius:10px; font-size:15px; margin:6px 0 12px; background:#fff;
+  }
+  label { font-size:13px; font-weight:700; color:var(--brand); }
+  .filter-bar { display:flex; gap:8px; margin-bottom:12px; }
+  .filter-bar input { margin:0; }
+  nav { position:fixed; bottom:0; left:0; right:0; background:#fff; border-top:1px solid #E2E8F0; display:flex; height:64px; z-index:20; }
+  nav button { flex:1; background:transparent; color:var(--muted); border-radius:0; font-size:12.5px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; padding:6px; }
+  nav button.active { color:var(--accent); font-weight:800; }
+  .toast { position:fixed; top:74px; left:50%; transform:translateX(-50%); background:#0F172A; color:#fff; padding:10px 18px; border-radius:999px; font-size:14px; display:none; z-index:50; box-shadow:0 6px 20px rgba(0,0,0,0.25); max-width:90vw; text-align:center; }
+  .hidden { display:none !important; }
+  .empty { text-align:center; color:var(--muted); padding:28px 12px; }
+</style>
+</head>
+<body>
+<div id="toast" class="toast"></div>
+
+<!-- Pure MQTT 4G/5G Company Binding Screen -->
+<div id="bindScreen" class="bind-wrap">
+  <div class="bind-card">
+    <div style="font-size:38px;margin-bottom:6px;">🏢</div>
+    <h2>綁定您的公司（4G/5G MQTT）</h2>
+    <p>輸入主管提供的<strong>公司綁定碼</strong>與 MQTT 資訊，手機畫面將自動切換為貴司專屬排版與功能。</p>
+    <input id="bindCodeInput" class="code-input" placeholder="公司綁定碼（如 AIWORK88）" autocomplete="off">
+    <div class="mqtt-fields">
+      <label>MQTT Broker 網址</label>
+      <input type="text" id="mqttHost" placeholder="例如：s6c2e6c2.aka.ap-southeast-1.emqxsl.com">
+      <label>WebSocket TLS Port（EMQX 為 8084）</label>
+      <input type="number" id="mqttPort" value="8084">
+      <label>MQTT 帳號</label>
+      <input type="text" id="mqttUser" placeholder="輸入 MQTT Username">
+      <label>MQTT 密碼</label>
+      <input type="password" id="mqttPass" placeholder="輸入 MQTT Password">
+    </div>
+    <button class="btn-primary" style="width:100%;padding:14px;font-size:16px;" onclick="doBind()">確認綁定並進入</button>
+    <div id="bindErr" style="color:#DC2626;font-size:13.5px;margin-top:10px;"></div>
+  </div>
+</div>
+
+<!-- Main Adaptive App Shell -->
+<div id="appShell" class="hidden">
+  <header>
+    <div>
+      <h1 id="hdrTitle">AIWORK 手機工作台</h1>
+      <div class="sub" id="hdrSub">☁️ 4G/5G MQTT 即時連線中</div>
+    </div>
+    <button class="unbind-btn" onclick="unbindCompany()">切換公司</button>
+  </header>
+
+  <main>
+    <section id="tab_dispatch" class="hidden">
+      <div class="filter-bar">
+        <input type="text" id="staffFilter" placeholder="輸入自己姓名篩選派班…" oninput="renderTasks()">
+      </div>
+      <div id="taskList"></div>
+    </section>
+
+    <section id="tab_inspect" class="hidden">
+      <div class="card">
+        <div class="title" style="margin-bottom:10px;">🏗️ 工地現場巡查與照片回報</div>
+        <label>工地／大樓名稱</label>
+        <input type="text" id="insSite" placeholder="例如：政府辦公大樓 B 棟機房">
+        <label>巡查人員</label>
+        <input type="text" id="insReporter" placeholder="輸入您的姓名">
+        <label>現場狀況／異常說明</label>
+        <textarea id="insDesc" rows="2" placeholder="例如：3 樓冷氣主機冷凝水滴漏，需安排維修"></textarea>
+        <button class="btn-primary" style="width:100%;" onclick="triggerInspectPhoto()">📷 拍攝現場照片並即時回傳主管</button>
+      </div>
+    </section>
+
+    <section id="tab_certs" class="hidden">
+      <div class="card">
+        <div class="title" style="margin-bottom:8px;">🪪 職安卡／藍卡到期提醒（60 天內）</div>
+        <div id="certList"></div>
+      </div>
+    </section>
+
+    <section id="tab_leave" class="hidden">
+      <div class="card">
+        <div class="title" style="margin-bottom:10px;">🗓️ 提交員工請假申請</div>
+        <label>員工姓名</label>
+        <select id="lvEmpSelect"></select>
+        <input type="text" id="lvEmpCustom" placeholder="若不在清單，請直接輸入姓名">
+        <label>假別</label>
+        <select id="lvType"><option>年假</option><option>病假</option><option>事假</option><option>補假</option></select>
+        <label>開始日期</label>
+        <input type="date" id="lvStart">
+        <label>結束日期</label>
+        <input type="date" id="lvEnd">
+        <label>請假天數</label>
+        <input type="number" id="lvDays" value="1" step="0.5" min="0.5">
+        <label>請假事由</label>
+        <textarea id="lvReason" rows="2" placeholder="請簡述請假事由"></textarea>
+        <button class="btn-primary" style="width:100%;" onclick="submitLeave()">提交請假給主管審批</button>
+      </div>
+      <div class="card">
+        <div class="title" style="margin-bottom:8px;">最近請假審批進度</div>
+        <div id="leaveList"></div>
+      </div>
+    </section>
+  </main>
+
+  <nav id="bottomNav"></nav>
+</div>
+
+<input type="file" id="cameraInput" accept="image/*" multiple class="hidden" onchange="onPhotoSelected(event)">
+
+<script src="mqtt.min.js"></script>
+<script>
+const TAB_META = {
+  dispatch: { icon: '📷', label: '派班打卡' },
+  inspect:  { icon: '🏗️', label: '現場巡查' },
+  certs:    { icon: '🪪', label: '證照提醒' },
+  leave:    { icon: '🗓️', label: '請假申請' },
+};
+
+let mqttClient = null;
+let mqttPrefix = '';
+let activeProfile = null;
+let allTasks = [];
+let pendingUpload = null;
+
+function escHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.style.display = 'block';
+  setTimeout(() => { t.style.display = 'none'; }, 2800);
+}
+
+function badgeClass(st) {
+  if (st === '已驗收通過' || st === '已批准') return 'ok';
+  if (st === '待驗收' || st === '待審批' || st === '即將到期') return 'wait';
+  if (st === '進行中') return 'run';
+  if (st === '退回重做' || st === '已駁回' || st === '已過期') return 'bad';
+  return '';
+}
+
+function populateEmployees(emps) {
+  const sel = document.getElementById('lvEmpSelect');
+  sel.innerHTML =
+    '<option value="">-- 選擇員工 --</option>' +
+    (emps || []).map(e => {
+      const dept = (e.department && String(e.department).trim()) ? String(e.department).trim() : '未分部門';
+      return `<option value="${escHtml(e.emp_id)}|${escHtml(e.name)}">${escHtml(e.name)}（${escHtml(dept)}）</option>`;
+    }).join('');
+}
+
+function renderCerts(rows) {
+  document.getElementById('certList').innerHTML = (rows && rows.length) ? rows.map(a => `
+    <div style="padding:10px 0;border-bottom:1px solid #F1F5F9;display:flex;justify-content:space-between;align-items:center;">
+      <div><strong>${escHtml(a.emp_name)}</strong> · ${escHtml(a.cert_type)}<br><small style="color:#64748B;">到期日：${escHtml(a.expiry_date)}</small></div>
+      <span class="badge ${badgeClass(a.level)}">${a.days_left < 0 ? '已過期' : '剩 ' + Number(a.days_left) + ' 天'}</span>
+    </div>`).join('') : '<div class="empty">目前 60 天內無即將到期的證照</div>';
+}
+
+function renderLeaves(rows) {
+  document.getElementById('leaveList').innerHTML = (rows && rows.length) ? rows.slice(0, 12).map(lv => `
+    <div style="padding:8px 0;border-bottom:1px solid #F1F5F9;display:flex;justify-content:space-between;align-items:center;">
+      <div><strong>${escHtml(lv.emp_name)}</strong> · ${escHtml(lv.leave_type)} (${Number(lv.days)}天)<br><small style="color:#64748B;">${escHtml(lv.start_date)} ~ ${escHtml(lv.end_date)}</small></div>
+      <span class="badge ${badgeClass(lv.status)}">${escHtml(lv.status)}</span>
+    </div>`).join('') : '<div class="empty">尚無請假紀錄</div>';
+}
+
+function applyCompanyProfile(prof) {
+  activeProfile = prof;
+  const theme = prof.theme || {};
+  document.documentElement.style.setProperty('--brand', theme.brand_color || '#0F2A4A');
+  document.documentElement.style.setProperty('--accent', theme.accent_color || '#2563EB');
+  document.getElementById('hdrTitle').textContent = prof.company_name || 'AIWORK 手機工作台';
+  document.getElementById('hdrSub').textContent = `☁️ 4G/5G MQTT · ${prof.industry_label || ''}`;
+
+  const rawTabs = (theme.tabs && theme.tabs.length) ? theme.tabs : ['dispatch', 'leave'];
+  const tabs = rawTabs.filter(k => Object.prototype.hasOwnProperty.call(TAB_META, k));
+  const finalTabs = tabs.length ? tabs : ['dispatch', 'leave'];
+  const nav = document.getElementById('bottomNav');
+  nav.innerHTML = finalTabs.map(k => {
+    const m = TAB_META[k];
+    return `<button id="nav_${escHtml(k)}" onclick="switchTab('${escHtml(k)}')"><span>${escHtml(m.icon)}</span><span>${escHtml(m.label)}</span></button>`;
+  }).join('');
+
+  if (Array.isArray(prof.employees)) populateEmployees(prof.employees);
+  document.getElementById('bindScreen').classList.add('hidden');
+  document.getElementById('appShell').classList.remove('hidden');
+  switchTab(finalTabs[0]);
+}
+
+function connectMqtt(cfg) {
+  const errEl = document.getElementById('bindErr');
+  if (typeof mqtt === 'undefined') {
+    errEl.textContent = 'MQTT 函式庫載入失敗，請重新整理頁面';
+    return Promise.resolve(false);
+  }
+  if (mqttClient) { try { mqttClient.end(true); } catch (e) {} mqttClient = null; }
+  const code = cfg.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') || 'AIWORK88';
+  mqttPrefix = 'aiwork/' + code;
+  const wsUrl = `wss://${cfg.host.trim()}:${Number(cfg.port || 8084)}/mqtt`;
+
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = ok => { if (!settled) { settled = true; resolve(ok); } };
+    const timer = setTimeout(() => {
+      errEl.textContent = 'MQTT 連線逾時，請確認 Broker 網址、8084 埠與帳密是否正確';
+      finish(false);
+    }, 10000);
+
+    try {
+      mqttClient = mqtt.connect(wsUrl, {
+        username: cfg.user,
+        password: cfg.pass,
+        clientId: 'aiwork-m-' + Math.random().toString(16).slice(2, 10),
+        clean: true,
+        reconnectPeriod: 4000,
+      });
+    } catch (e) {
+      clearTimeout(timer);
+      errEl.textContent = '無法建立 MQTT 連線：' + e.message;
+      finish(false);
+      return;
+    }
+
+    mqttClient.on('connect', () => {
+      clearTimeout(timer);
+      try {
+        localStorage.setItem('aiwork_bind_code', code);
+        localStorage.setItem('aiwork_mqtt_cfg', JSON.stringify(cfg));
+      } catch (e) {}
+      mqttClient.subscribe([
+        mqttPrefix + '/profile',
+        mqttPrefix + '/dispatches',
+        mqttPrefix + '/certs',
+        mqttPrefix + '/leaves_status',
+      ]);
+      if (!activeProfile) {
+        applyCompanyProfile({
+          company_name: '已連線 · 等待電腦端同步',
+          industry_label: 'MQTT 4G/5G',
+          theme: { brand_color: '#0F766E', accent_color: '#0D9488', tabs: ['dispatch', 'inspect', 'certs', 'leave'] },
+        });
+      }
+      showToast('✅ 4G/5G MQTT 跨網連線成功！');
+      finish(true);
+    });
+
+    mqttClient.on('error', err => {
+      clearTimeout(timer);
+      errEl.textContent = 'MQTT 連線失敗：' + (err && err.message ? err.message : '驗證錯誤');
+      finish(false);
+    });
+
+    mqttClient.on('message', (topic, payloadBuf) => {
+      try {
+        const obj = JSON.parse(payloadBuf.toString('utf-8'));
+        if (topic === mqttPrefix + '/profile') {
+          applyCompanyProfile(obj);
+        } else if (topic === mqttPrefix + '/dispatches') {
+          allTasks = obj.tasks || [];
+          renderTasks();
+        } else if (topic === mqttPrefix + '/certs') {
+          renderCerts(obj.alerts || []);
+        } else if (topic === mqttPrefix + '/leaves_status') {
+          renderLeaves(obj.leaves || []);
+        }
+      } catch (e) {}
+    });
+  });
+}
+
+async function doBind(savedCode) {
+  const code = (savedCode || document.getElementById('bindCodeInput').value || '').trim().toUpperCase();
+  const errEl = document.getElementById('bindErr');
+  errEl.textContent = '';
+  if (!code) { errEl.textContent = '請先輸入公司綁定碼'; return false; }
+  const host = (document.getElementById('mqttHost').value || '').trim();
+  const port = Number(document.getElementById('mqttPort').value || 8084);
+  const user = (document.getElementById('mqttUser').value || '').trim();
+  const pass = (document.getElementById('mqttPass').value || '').trim();
+  if (!host) { errEl.textContent = '請填寫 MQTT Broker 網址'; return false; }
+  return await connectMqtt({ host, port, user, pass, code });
+}
+
+function unbindCompany() {
+  if (mqttClient) { try { mqttClient.end(true); } catch (e) {} mqttClient = null; }
+  activeProfile = null;
+  try { localStorage.removeItem('aiwork_bind_code'); } catch (e) {}
+  document.getElementById('appShell').classList.add('hidden');
+  document.getElementById('bindScreen').classList.remove('hidden');
+  document.getElementById('bindCodeInput').value = '';
+}
+
+function switchTab(tab) {
+  const validTabs = ['dispatch', 'inspect', 'certs', 'leave'];
+  const target = validTabs.includes(tab) ? tab : 'dispatch';
+  validTabs.forEach(k => {
+    document.getElementById('tab_' + k).classList.toggle('hidden', k !== target);
+    const btn = document.getElementById('nav_' + k);
+    if (btn) btn.classList.toggle('active', k === target);
+  });
+}
+
+function triggerPhoto(taskId, kind) {
+  pendingUpload = { mode: 'checkin', taskId, kind };
+  const inp = document.getElementById('cameraInput');
+  inp.value = '';
+  inp.click();
+}
+
+function triggerInspectPhoto() {
+  const site = (document.getElementById('insSite').value || '').trim();
+  if (!site) { showToast('請先填寫工地／大樓名稱'); return; }
+  pendingUpload = { mode: 'inspect' };
+  const inp = document.getElementById('cameraInput');
+  inp.value = '';
+  inp.click();
+}
+
+function onPhotoSelected(ev) {
+  const files = Array.from(ev.target.files || []).slice(0, 12);
+  if (!files.length || !pendingUpload) return;
+  if (!mqttClient || !mqttClient.connected) { showToast('MQTT 尚未連線，請稍候再試'); return; }
+  const ctx = pendingUpload;
+  showToast(`正在壓縮並透過 MQTT 上傳 ${files.length} 張照片…`);
+
+  let doneCount = 0;
+  const dataUrls = [];
+
+  function finishBatch() {
+    if (!dataUrls.length) { showToast('照片讀取失敗，請改選 JPG / PNG 圖片'); return; }
+    if (!mqttClient || !mqttClient.connected) { showToast('MQTT 已斷線，請稍候再試'); return; }
+    if (ctx.mode === 'inspect') {
+      mqttClient.publish(mqttPrefix + '/up/field_report', JSON.stringify({
+        site_name: document.getElementById('insSite').value,
+        reporter: document.getElementById('insReporter').value || '現場工程師',
+        description: document.getElementById('insDesc').value,
+        photos_base64: dataUrls,
+      }), { qos: 1 });
+      showToast(`✅ 已上傳 ${dataUrls.length} 張現場巡查照片給主管！`);
+      document.getElementById('insDesc').value = '';
+    } else {
+      mqttClient.publish(mqttPrefix + '/up/checkin', JSON.stringify({
+        task_id: ctx.taskId,
+        kind: ctx.kind,
+        photos_base64: dataUrls,
+        ext: '.jpg',
+        note: `員工手機 4G/5G MQTT 拍照打卡（共 ${dataUrls.length} 張）`,
+      }), { qos: 1 });
+      const label = ctx.kind === 'checkin' ? '到場打卡照' : '完工驗收照';
+      showToast(`✅ 已上傳 ${dataUrls.length} 張${label}！`);
+    }
+  }
+
+  files.forEach((file) => {
+    const reader = new FileReader();
+    reader.onerror = () => {
+      doneCount++;
+      if (doneCount === files.length) finishBatch();
+    };
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => {
+        doneCount++;
+        if (doneCount === files.length) finishBatch();
+      };
+      img.onload = () => {
+        if (img.width > 0 && img.height > 0) {
+          const scale = Math.min(1, 800 / img.width);
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+          dataUrls.push(canvas.toDataURL('image/jpeg', 0.65));
+        }
+        doneCount++;
+        if (doneCount === files.length) finishBatch();
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function renderTasks() {
+  const q = (document.getElementById('staffFilter').value || '').trim().toLowerCase();
+  const list = allTasks.filter(t => !q || (t.assignee_name || '').toLowerCase().includes(q) || (t.site_name || '').toLowerCase().includes(q));
+  const host = document.getElementById('taskList');
+  if (!list.length) { host.innerHTML = '<div class="empty">目前沒有派班任務</div>'; return; }
+  host.innerHTML = list.map(t => {
+    const inCnt = Number(t.checkin_photo_count || (t.has_checkin_photo ? 1 : 0));
+    const outCnt = Number(t.checkout_photo_count || (t.has_checkout_photo ? 1 : 0));
+    const photoMeta = (inCnt > 0 || outCnt > 0)
+      ? `<div class="meta">📷 已附照：${inCnt > 0 ? `到場 ${inCnt} 張✓ ` : ''}${outCnt > 0 ? `完工 ${outCnt} 張✓` : ''}</div>`
+      : '';
+    return `
+      <div class="card">
+        <div class="row-top"><div class="title">#${Number(t.task_id)} ${escHtml(t.site_name)}</div><span class="badge ${badgeClass(t.status)}">${escHtml(t.status)}</span></div>
+        <div class="meta">📅 ${escHtml(t.task_date)} ${escHtml(t.time_slot)} ｜ 👤 ${escHtml(t.assignee_name)}</div>
+        <div class="meta">🧹 ${escHtml(t.service_item)}</div>
+        <div class="meta">⏱️ 到場：${escHtml(t.checkin_time || '未打卡')} ｜ 完工：${escHtml(t.checkout_time || '未打卡')}</div>
+        ${photoMeta}
+        <div class="btn-row">
+          <button class="btn-primary" onclick="triggerPhoto(${Number(t.task_id)}, 'checkin')">📷 到場拍照</button>
+          <button class="btn-teal" onclick="triggerPhoto(${Number(t.task_id)}, 'checkout')">📷 完工上傳(可多張)</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function submitLeave() {
+  const selVal = document.getElementById('lvEmpSelect').value;
+  let emp_id = 'MOBILE', emp_name = (document.getElementById('lvEmpCustom').value || '').trim();
+  if (selVal && selVal.includes('|')) {
+    const idx = selVal.indexOf('|');
+    emp_id = selVal.slice(0, idx) || 'MOBILE';
+    emp_name = selVal.slice(idx + 1).trim();
+  }
+  if (!emp_name) { showToast('請先選擇或輸入員工姓名'); return; }
+  const days = parseFloat(document.getElementById('lvDays').value || '1');
+  if (!Number.isFinite(days) || days <= 0) { showToast('請輸入大於 0 的請假天數'); return; }
+  if (!mqttClient || !mqttClient.connected) { showToast('MQTT 尚未連線'); return; }
+  try {
+    mqttClient.publish(mqttPrefix + '/up/leave', JSON.stringify({
+      emp_id, emp_name,
+      leave_type: document.getElementById('lvType').value,
+      start_date: document.getElementById('lvStart').value,
+      end_date: document.getElementById('lvEnd').value,
+      days,
+      reason: document.getElementById('lvReason').value,
+    }), { qos: 1 });
+    showToast('✅ 請假已透過 4G/5G 送出，等待主管審批！');
+    document.getElementById('lvReason').value = '';
+  } catch (err) {
+    showToast('❌ 送出失敗：' + (err && err.message ? err.message : 'MQTT 發送異常'));
+  }
+}
+
+const todayStr = new Date().toISOString().slice(0, 10);
+document.getElementById('lvStart').value = todayStr;
+document.getElementById('lvEnd').value = todayStr;
+
+(function boot() {
+  const hash = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+  if (hash.get('b')) {
+    document.getElementById('mqttHost').value = hash.get('b') || '';
+    document.getElementById('mqttPort').value = hash.get('p') || '8084';
+    document.getElementById('mqttUser').value = hash.get('u') || '';
+    document.getElementById('mqttPass').value = hash.get('w') || '';
+    const c = (hash.get('c') || 'AIWORK88').toUpperCase();
+    document.getElementById('bindCodeInput').value = c;
+    doBind(c);
+    return;
+  }
+  try {
+    const mc = JSON.parse(localStorage.getItem('aiwork_mqtt_cfg') || '{}');
+    if (mc.host) {
+      document.getElementById('mqttHost').value = mc.host;
+      document.getElementById('mqttPort').value = mc.port || 8084;
+      document.getElementById('mqttUser').value = mc.user || '';
+      document.getElementById('mqttPass').value = mc.pass || '';
+      const savedC = localStorage.getItem('aiwork_bind_code');
+      if (savedC) { document.getElementById('bindCodeInput').value = savedC; doBind(savedC); }
+    }
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>

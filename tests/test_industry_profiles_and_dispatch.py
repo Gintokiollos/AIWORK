@@ -12,7 +12,6 @@ from PySide6.QtWidgets import QApplication
 
 from core.config import AppConfig
 from core.db import WorkbenchDB
-from core.remote_sync import RemoteSyncClient
 from services.field_dispatch import FieldDispatchService
 from ui.main_window import MainWindow
 
@@ -45,23 +44,13 @@ def test_field_dispatch_service_photo_checkin_and_local_sync_stub(
     dest_out = svc.attach_checkin_photo(tid, photo, kind="checkout")
     assert dest_out.exists()
 
-    # Supervisor approval + local stub sync response (no server URL configured)
-    rev = svc.review_task(tid, approved=True, note="清潔達標")
-    assert rev.ok is True and rev.mode == "local_stub"
+    # Supervisor approval updates status & note cleanly
+    ok, msg = svc.review_task(tid, approved=True, note="清潔達標")
+    assert ok is True and "已驗收通過" in msg
 
     updated = next(t for t in temp_db.list_field_dispatches() if t["task_id"] == tid)
     assert updated["status"] == "已驗收通過"
     assert updated["supervisor_note"] == "清潔達標"
-
-    # Reserved remote sync client gracefully reports unconfigured state
-    client = RemoteSyncClient(mock_config)
-    assert client.is_configured is False
-    h = client.health_check()
-    assert h.ok is False and h.mode == "local_stub"
-    p = svc.push_pending_to_server()
-    assert p.ok is True and p.mode == "local_stub"
-    pull = svc.pull_remote_checkins()
-    assert pull.ok is True and pull.mode == "local_stub"
 
     # Export Excel + HTML completion report
     xlsx_p, html_p = svc.export_completion_report(tmp_path / "dispatch_out")

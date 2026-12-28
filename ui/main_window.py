@@ -582,8 +582,8 @@ class MainWindow(QMainWindow):
             if upd_w and upd_w.isRunning():
                 upd_w.request_cancel()
                 upd_w.wait(1500)
-        if hasattr(self, "dispatch_view") and hasattr(self.dispatch_view, "stop_lan_server"):
-            self.dispatch_view.stop_lan_server()
+        if hasattr(self, "dispatch_view") and hasattr(self.dispatch_view, "stop_mqtt_sync"):
+            self.dispatch_view.stop_mqtt_sync()
         for _, view in self.module_entries:
             view.stop_active_worker(1500)
         wait_for_orphan_probe_workers(5000)
@@ -691,6 +691,8 @@ class MainWindow(QMainWindow):
         # Update HomeView quick-launch cards to match active template
         if hasattr(self.home_view, "apply_enabled_modules"):
             self.home_view.apply_enabled_modules(enabled)
+        if hasattr(self, "dispatch_view") and hasattr(self.dispatch_view, "publish_mqtt_if_connected"):
+            self.dispatch_view.publish_mqtt_if_connected()
 
     def _apply_theme_now(self) -> None:
         app = QApplication.instance()

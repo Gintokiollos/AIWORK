@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import urllib.request
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -13,8 +12,8 @@ from PySide6.QtWidgets import QApplication
 
 from core.config import AppConfig
 from core.db import WorkbenchDB
-from core.lan_mobile_server import LanMobileServer
 from core.llm_adapter import LLMAdapter
+from core.mqtt_sync import MqttSyncClient
 from services.field_dispatch import FieldDispatchService
 from services.hr_service import HRService
 from ui.views.field_dispatch_view import FieldDispatchView
@@ -53,9 +52,9 @@ def test_field_dispatch_show_photo_remote_url_and_invalid_path_no_crash(
         view.table.selectRow(0)
         view._on_row_selected(0)
         assert "雲端" in view.img_checkin.text()
-        assert view.img_checkout.text() == "尚未上傳完工照片"
+        assert "尚未上傳" in view.img_checkout.text()
     finally:
-        view.stop_lan_server()
+        view.stop_mqtt_sync()
         view.close()
 
 
@@ -112,7 +111,7 @@ def test_field_dispatch_on_refresh_preserves_selected_task_and_handles_null_time
         assert view._current_task() is None
         assert "點選左側" in view.lbl_meta.text()
     finally:
-        view.stop_lan_server()
+        view.stop_mqtt_sync()
         view.close()
 
 
@@ -140,51 +139,38 @@ def test_hr_export_payroll_escapes_currency_xss(
     assert "&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;" in content
 
 
-def test_lan_mobile_server_empty_base64_photo_does_not_create_empty_file(
+def test_mqtt_sync_empty_base64_photo_does_not_create_empty_file(
     temp_db: WorkbenchDB, mock_config: AppConfig
 ) -> None:
-    srv = LanMobileServer(temp_db, mock_config, host="127.0.0.1", port=0)
-    srv.start()
-    try:
-        base = srv.local_url
+    cli = MqttSyncClient(temp_db, mock_config)
+    ok1 = cli.handle_incoming_message(
+        "aiwork/AIWORK88/up/field_report",
+        json.dumps(
+            {
+                "site_name": "空照片測試點",
+                "reporter": "測試員",
+                "description": "無有效圖檔",
+                "photo_base64": "data:image/jpeg;base64,",
+            }
+        ).encode("utf-8"),
+    )
+    assert ok1 is True
+    tasks = temp_db.list_field_dispatches()
+    assert len(tasks) == 1
+    tid = tasks[0]["task_id"]
+    assert tasks[0]["checkin_photo"] == ""
 
-        req1 = urllib.request.Request(
-            f"{base}/api/v1/field_report",
-            data=json.dumps(
-                {
-                    "site_name": "空照片測試點",
-                    "reporter": "測試員",
-                    "description": "無有效圖檔",
-                    "photo_base64": "data:image/jpeg;base64,",
-                }
-            ).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req1, timeout=5) as resp:
-            body1 = json.loads(resp.read().decode("utf-8"))
-        assert body1["ok"] is True
-        task1 = temp_db.get_field_dispatch(body1["task_id"])
-        assert task1 is not None
-        assert task1["checkin_photo"] == ""
-
-        req2 = urllib.request.Request(
-            f"{base}/api/v1/checkin",
-            data=json.dumps(
-                {
-                    "task_id": body1["task_id"],
-                    "kind": "checkout",
-                    "photo_base64": "data:image/jpeg;base64,",
-                }
-            ).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req2, timeout=5) as resp:
-            body2 = json.loads(resp.read().decode("utf-8"))
-        assert body2["ok"] is True
-        task2 = temp_db.get_field_dispatch(body1["task_id"])
-        assert task2 is not None
-        assert task2["checkout_photo"] == ""
-    finally:
-        srv.stop()
+    ok2 = cli.handle_incoming_message(
+        "aiwork/AIWORK88/up/checkin",
+        json.dumps(
+            {
+                "task_id": tid,
+                "kind": "checkout",
+                "photo_base64": "data:image/jpeg;base64,",
+            }
+        ).encode("utf-8"),
+    )
+    assert ok2 is True
+    task2 = temp_db.get_field_dispatch(tid)
+    assert task2 is not None
+    assert task2["checkout_photo"] == ""

@@ -1,13 +1,13 @@
 """Module 8 Service: Field Dispatch, Shift Assignment & Photo Check-in (Cleaning / Property / Engineering).
 
-Works 100% locally today (manual photo import / proof-of-work review / client completion report),
-while exposing clean RemoteSyncClient hooks so connecting a company server + domain later
-enables real-time mobile worker check-ins without rewriting business logic.
+Works locally and syncs in real time with the mobile PWA over EMQX Cloud MQTT (`core.mqtt_sync`)
+without needing any self-hosted HTTP server, public domain, or same-Wi-Fi LAN setup.
 """
 
 from __future__ import annotations
 
 import html
+import json
 import shutil
 import uuid
 from datetime import date, datetime
@@ -19,17 +19,47 @@ import openpyxl
 from core.config import AppConfig
 from core.db import WorkbenchDB
 from core.paths import get_data_dir
-from core.remote_sync import RemoteSyncClient, SyncResult
 from core.sanitize import clean_xml_text, is_safe_http_url
+
+MAX_PHOTOS_PER_STAGE = 12
+
+
+def parse_photo_paths(raw: Any) -> list[str]:
+    """Parse single legacy photo path/URL or JSON-encoded list of photo paths."""
+    val = str(raw or "").strip()
+    if not val:
+        return []
+    if val.startswith("["):
+        try:
+            arr = json.loads(val)
+            if isinstance(arr, list):
+                return [str(x).strip() for x in arr if str(x or "").strip()]
+        except Exception:
+            pass
+    return [val]
+
+
+def encode_photo_paths(paths: list[str]) -> str:
+    """Encode photo paths backward-compatibly: '' for 0, plain string for 1, JSON array for 2+."""
+    cleaned: list[str] = []
+    for p in paths:
+        s = str(p or "").strip()
+        if s and s not in cleaned:
+            cleaned.append(s)
+    cleaned = cleaned[-MAX_PHOTOS_PER_STAGE:]
+    if not cleaned:
+        return ""
+    if len(cleaned) == 1:
+        return cleaned[0]
+    return json.dumps(cleaned, ensure_ascii=False)
 
 
 class FieldDispatchService:
-    """Manage field shift dispatch, worker photo check-ins, supervisor review, and remote sync hooks."""
+    """Manage field shift dispatch, worker photo check-ins, supervisor review, and completion reports."""
 
     def __init__(self, db: WorkbenchDB, config: AppConfig) -> None:
         self.db = db
         self.config = config
-        self.sync_client = RemoteSyncClient(config)
 
     def _photo_storage_dir(self) -> Path:
         d = get_data_dir() / "checkins"
@@ -89,9 +119,14 @@ class FieldDispatchService:
         photo_path: Path,
         kind: str = "checkin",  # "checkin" | "checkout"
         gps_note: str = "",
+        append: bool = True,
     ) -> Path:
-        """Copy worker check-in/check-out photo into local data/checkins and stamp timestamp."""
-        if self.db.get_field_dispatch(task_id) is None:
+        """Copy worker check-in/check-out photo into local data/checkins and stamp timestamp.
+
+        Supports multiple photos per stage (appends to existing list by default).
+        """
+        task = self.db.get_field_dispatch(task_id)
+        if task is None:
             raise ValueError(f"找不到派單 #{task_id}")
         src = Path(photo_path)
         if not src.exists() or not src.is_file():
@@ -105,13 +140,15 @@ class FieldDispatchService:
         shutil.copy2(src, dest)
         now_txt = datetime.now().strftime("%Y-%m-%d %H:%M")
 
-        updates: Dict[str, Any] = {}
+        col = "checkin_photo" if safe_kind == "checkin" else "checkout_photo"
+        existing = parse_photo_paths(task.get(col)) if append else []
+        existing.append(str(dest))
+
+        updates: Dict[str, Any] = {col: encode_photo_paths(existing)}
         if safe_kind == "checkin":
-            updates["checkin_photo"] = str(dest)
             updates["checkin_time"] = now_txt
             updates["status"] = "進行中"
         else:
-            updates["checkout_photo"] = str(dest)
             updates["checkout_time"] = now_txt
             updates["status"] = "待驗收"
         if gps_note.strip():
@@ -119,51 +156,26 @@ class FieldDispatchService:
         self.db.update_field_dispatch(task_id, updates)
         return dest
 
-    def review_task(self, task_id: int, approved: bool, note: str = "") -> SyncResult:
+    def attach_checkin_photos(
+        self,
+        task_id: int,
+        photo_paths: List[Path],
+        kind: str = "checkout",
+        gps_note: str = "",
+    ) -> List[Path]:
+        """Attach multiple check-in or check-out photos to a dispatch task in one call."""
+        saved: List[Path] = []
+        for p in photo_paths:
+            saved.append(self.attach_checkin_photo(task_id, p, kind=kind, gps_note=gps_note, append=True))
+        return saved
+
+    def review_task(self, task_id: int, approved: bool, note: str = "") -> tuple[bool, str]:
         new_status = "已驗收通過" if approved else "退回重做"
         self.db.update_field_dispatch(
             task_id,
             {"status": new_status, "supervisor_note": note.strip()},
         )
-        return self.sync_client.submit_review(task_id, approved=approved, review_note=note)
-
-    def push_pending_to_server(self) -> SyncResult:
-        tasks = self.db.list_field_dispatches(100)
-        pending = [t for t in tasks if t.get("status") in ("待出發", "進行中")]
-        res = self.sync_client.push_dispatches(pending)
-        if res.ok and res.mode == "remote":
-            for t in pending:
-                self.db.update_field_dispatch(int(t["task_id"]), {"sync_state": "已推送至伺服器"})
-        return res
-
-    def pull_remote_checkins(self) -> SyncResult:
-        res = self.sync_client.pull_mobile_checkins()
-        if res.ok and res.mode == "remote" and isinstance(res.data, dict):
-            checkins = res.data.get("checkins")
-            if not isinstance(checkins, list):
-                return res
-            for item in checkins:
-                if not isinstance(item, dict):
-                    continue
-                try:
-                    tid = int(item.get("task_id") or 0)
-                except (TypeError, ValueError):
-                    continue
-                if tid <= 0:
-                    continue
-                updates: Dict[str, Any] = {"sync_state": "已從手機端同步"}
-                if item.get("checkin_type") == "checkout":
-                    updates["checkout_time"] = str(item.get("timestamp", ""))
-                    updates["checkout_photo"] = str(item.get("photo_url", ""))
-                    updates["status"] = "待驗收"
-                else:
-                    updates["checkin_time"] = str(item.get("timestamp", ""))
-                    updates["checkin_photo"] = str(item.get("photo_url", ""))
-                    updates["status"] = "進行中"
-                if item.get("note"):
-                    updates["gps_note"] = str(item["note"])
-                self.db.update_field_dispatch(tid, updates)
-        return res
+        return True, f"派單 #{task_id} 已標記為「{new_status}」。"
 
     def export_completion_report(self, out_dir: Path) -> tuple[Path, Path]:
         """Export daily dispatch & photo check-in completion report (Excel + Printable HTML)."""
@@ -198,21 +210,24 @@ class FieldDispatchService:
         wb.save(str(xlsx_path))
 
         def _render_photo_html(raw_path: Any) -> str:
-            val = str(raw_path or "").strip()
-            if not val:
+            paths = parse_photo_paths(raw_path)
+            if not paths:
                 return "未附照"
-            if is_safe_http_url(val):
-                return f'<img src="{html.escape(val, quote=True)}" width="120">'
-            if "\x00" in val:
-                return "未附照"
-            try:
-                p = Path(val)
-                if p.exists() and p.is_file():
-                    uri = f"file:///{p.resolve().as_posix()}"
-                    return f'<img src="{html.escape(uri, quote=True)}" width="120">'
-            except (OSError, ValueError):
-                pass
-            return "未附照"
+            tags: list[str] = []
+            for val in paths:
+                if is_safe_http_url(val):
+                    tags.append(f'<img src="{html.escape(val, quote=True)}" width="110" style="margin-right:4px;">')
+                    continue
+                if "\x00" in val:
+                    continue
+                try:
+                    p = Path(val)
+                    if p.exists() and p.is_file():
+                        uri = f"file:///{p.resolve().as_posix()}"
+                        tags.append(f'<img src="{html.escape(uri, quote=True)}" width="110" style="margin-right:4px;">')
+                except (OSError, ValueError):
+                    continue
+            return "".join(tags) if tags else "未附照"
 
         comp = html.escape(self.config.company_name or "企業外勤派班管理")
         rows_html = []

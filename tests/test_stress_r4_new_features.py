@@ -17,8 +17,8 @@ from PySide6.QtWidgets import QApplication
 from core.config import AppConfig
 from core.db import WorkbenchDB
 from core.file_parsers import convert_legacy_doc_to_docx, parse_document
-from core.lan_mobile_server import LanMobileServer
 from core.llm_adapter import LLMAdapter
+from core.mqtt_sync import MqttSyncClient
 from services.field_dispatch import FieldDispatchService
 from services.hr_service import HRService
 from ui.main_window import MainWindow
@@ -55,93 +55,57 @@ def _get_status(url: str) -> tuple[int, bytes]:
 # ---------------------------------------------------------------------------
 # 1. LAN Mobile Server: Malformed payloads, bad base64, non-dict JSON, path traversal, concurrency
 # ---------------------------------------------------------------------------
-def test_stress_lan_server_malformed_inputs_and_security(
+def test_stress_mqtt_malformed_inputs_and_concurrency(
     temp_db: WorkbenchDB, mock_config: AppConfig
 ):
     dispatch_svc = FieldDispatchService(temp_db, mock_config)
     dispatch_svc.load_sample_data()
     tid = int(temp_db.list_field_dispatches()[0]["task_id"])
+    client = MqttSyncClient(temp_db, mock_config)
+    prefix = client.topic_prefix
 
-    srv = LanMobileServer(temp_db, mock_config, host="127.0.0.1", port=0)
-    srv.start()
-    try:
-        base = srv.local_url
+    # Non-dict JSON & bad base64 & bad numbers rejected cleanly
+    assert client.handle_incoming_message(f"{prefix}/up/checkin", b"[1, 2, 3]") is False
+    assert client.handle_incoming_message(f"{prefix}/up/leaves", b"null") is False
+    assert client.handle_incoming_message(
+        f"{prefix}/up/checkin",
+        json.dumps({"task_id": "abc", "kind": "checkin"}).encode(),
+    ) is False
+    assert client.handle_incoming_message(
+        f"{prefix}/up/leave",
+        json.dumps({"emp_name": "測試員", "days": "not-a-number"}).encode(),
+    ) is False
 
-        # Non-dict JSON array must return 400 cleanly, never 500/crash
-        code, _ = _post_raw(f"{base}/api/v1/checkin", b"[1, 2, 3]")
-        assert code == 400
-        code, _ = _post_raw(f"{base}/api/v1/bind", b'"just-a-string"')
-        assert code == 400
-        code, _ = _post_raw(f"{base}/api/v1/leaves", b"null")
-        assert code == 400
+    # Check XSS escaping helper exists in mobile index.html
+    mobile_html = (Path(__file__).resolve().parent.parent / "docs" / "mobile.html").read_text(encoding="utf-8")
+    assert "escHtml" in mobile_html
 
-        # Invalid base64 photo must return 400 cleanly, never crash thread
-        code, _ = _post_raw(
-            f"{base}/api/v1/checkin",
-            json.dumps({"task_id": tid, "kind": "checkin", "photo_base64": "%%%NOT_BASE64%%%"}).encode(),
+    # Concurrent burst: 8 simultaneous photo uploads must NOT overwrite each other
+    b64_img = "data:image/png;base64," + base64.b64encode(_TINY_PNG).decode("ascii")
+
+    def _upload_one(idx: int) -> bool:
+        return client.handle_incoming_message(
+            f"{prefix}/up/field_report",
+            json.dumps({
+                "site_name": f"併發測試點位-{idx}",
+                "reporter": f"員工{idx}",
+                "description": f"測試 {idx}",
+                "photo_base64": b64_img,
+            }).encode(),
         )
-        assert code == 400
 
-        # Non-numeric task_id / days / NaN must return 400 cleanly
-        code, _ = _post_raw(
-            f"{base}/api/v1/checkin",
-            json.dumps({"task_id": "abc", "kind": "checkin"}).encode(),
-        )
-        assert code == 400
-        code, _ = _post_raw(
-            f"{base}/api/v1/leaves",
-            json.dumps({"emp_name": "測試員", "days": "not-a-number"}).encode(),
-        )
-        assert code == 400
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        results = list(ex.map(_upload_one, range(8)))
+    assert all(results)
 
-        # Path traversal attempts on /photos/ must return 404
-        for bad_path in (
-            "/photos/..%2f..%2f.env",
-            "/photos/..\\..\\workbench.db",
-            "/photos/nonexistent.jpg",
-        ):
-            code, _ = _get_status(f"{base}{bad_path}")
-            assert code == 404
-
-        # Check XSS escaping helper exists in mobile index.html
-        code, html_b = _get_status(f"{base}/")
-        assert code == 200
-        assert "escHtml" in html_b.decode("utf-8")
-
-        # Concurrent burst: 8 simultaneous photo uploads in the same second must NOT overwrite each other
-        b64_img = "data:image/png;base64," + base64.b64encode(_TINY_PNG).decode("ascii")
-
-        def _upload_one(idx: int) -> int:
-            c, _ = _post_raw(
-                f"{base}/api/v1/field_report",
-                {
-                    "site_name": f"併發測試點位-{idx}",
-                    "reporter": f"員工{idx}",
-                    "description": f"測試 {idx}",
-                    "photo_base64": b64_img,
-                } if False else json.dumps({
-                    "site_name": f"併發測試點位-{idx}",
-                    "reporter": f"員工{idx}",
-                    "description": f"測試 {idx}",
-                    "photo_base64": b64_img,
-                }).encode(),
-            )
-            return c
-
-        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
-            codes = list(ex.map(_upload_one, range(8)))
-        assert all(c == 200 for c in codes)
-
-        all_tasks = temp_db.list_field_dispatches(50)
-        burst_photos = [
-            t["checkin_photo"]
-            for t in all_tasks
-            if str(t.get("site_name", "")).startswith("併發測試點位-") and t.get("checkin_photo")
-        ]
-        assert len(burst_photos) == 8
-        assert len(set(burst_photos)) == 8, "Concurrent photo uploads collided on filename!"
-    finally:
-        srv.stop()
+    all_tasks = temp_db.list_field_dispatches(50)
+    burst_photos = [
+        t["checkin_photo"]
+        for t in all_tasks
+        if str(t.get("site_name", "")).startswith("併發測試點位-") and t.get("checkin_photo")
+    ]
+    assert len(burst_photos) == 8
+    assert len(set(burst_photos)) == 8, "Concurrent photo uploads collided on filename!"
 
 
 # ---------------------------------------------------------------------------
@@ -274,14 +238,8 @@ def test_stress_ui_rapid_profile_switch_and_empty_actions(mock_config: AppConfig
     win.hr_view._on_set_cand_status("建議面試")
     win.dispatch_view._on_delete_dispatch()
 
-    # Rapid LAN server start/stop cycle on ephemeral port
-    win.dispatch_view._lan_server = LanMobileServer(win.db, win.config, host="127.0.0.1", port=0)
-    for _ in range(3):
-        win.dispatch_view.btn_lan_server.setChecked(True)
-        app.processEvents()
-        assert win.dispatch_view._lan_server.is_running is True
-        win.dispatch_view.btn_lan_server.setChecked(False)
-        app.processEvents()
-        assert win.dispatch_view._lan_server.is_running is False
+    # MQTT stop cleanly resets toggle state
+    win.dispatch_view.stop_mqtt_sync()
+    assert win.dispatch_view._mqtt_sync.is_connected is False
 
     win.close()

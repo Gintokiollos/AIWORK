@@ -237,11 +237,10 @@ def test_field_dispatch_delete_clears_right_pane_and_toggle(
         win.dispatch_view.btn_toggle_right.setChecked(True)
         assert not win.dispatch_view.right_pane.isHidden()
 
-        # Simulate LAN server start failure -> copy URL must NOT claim copied
-        monkeypatch.setattr(win.dispatch_view._lan_server, "start", lambda: (_ for _ in ()).throw(OSError("port busy")))
+        # When MQTT broker is not configured -> copy URL must NOT claim copied
         emitted: list[str] = []
         win.dispatch_view.status_message.connect(emitted.append)
-        win.dispatch_view._on_copy_lan_url()
+        win.dispatch_view._on_copy_mqtt_mobile_url()
         assert not any("已複製" in m for m in emitted)
     finally:
         win.close()
@@ -527,7 +526,7 @@ def test_rapid_theme_and_font_scaling_across_all_10_views(
 # 9. Mobile PWA (ui/mobile_web/index.html) Security & Edge-Case Audit
 # =============================================================================
 def test_mobile_pwa_html_xss_and_edge_cases():
-    html_path = Path(__file__).resolve().parent.parent / "ui" / "mobile_web" / "index.html"
+    html_path = Path(__file__).resolve().parent.parent / "docs" / "mobile.html"
     src = html_path.read_text(encoding="utf-8")
 
     # 9a. Photo URLs in renderTasks MUST be escaped/sanitized (no raw ${t.checkin_photo_url})
@@ -551,8 +550,8 @@ def test_mobile_pwa_html_xss_and_edge_cases():
         "Failed auto-bind should not invoke switchTab(qsTab)"
     )
 
-    # 9f. submitLeave MUST wrap fetch in try/catch and validate days > 0
-    submit_m = re.search(r"async function submitLeave\(\)\s*\{(.*?)\n\}", src, re.S)
+    # 9f. submitLeave MUST wrap publish in try/catch and validate days > 0
+    submit_m = re.search(r"(?:async\s+)?function\s+submitLeave\(\)\s*\{(.*?)\n\}", src, re.S)
     assert submit_m is not None
     submit_body = submit_m.group(1)
     assert "try" in submit_body and "catch" in submit_body, "submitLeave() missing try/catch around fetch"

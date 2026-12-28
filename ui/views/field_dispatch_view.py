@@ -1,12 +1,13 @@
-"""Module 8 View: Field Dispatch, Shift Scheduling & Worker Photo Check-in (with reserved Server/Domain sync hooks)."""
+"""Module 8 View: Field Dispatch, Shift Scheduling & Worker Photo Check-in via EMQX MQTT (4G/5G)."""
 
 from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
+from urllib.parse import urlencode
 
-from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QPixmap
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -15,7 +16,6 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
-    QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -31,11 +31,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.lan_mobile_server import LanMobileServer
+from core.mqtt_sync import MqttSyncClient
 from core.paths import get_exports_dir
 from core.sanitize import is_safe_http_url
-from services.field_dispatch import FieldDispatchService
+from core.version import DEFAULT_UPDATE_REPO
+from services.field_dispatch import FieldDispatchService, parse_photo_paths
 from ui.views.base_view import BaseModuleView
+from ui.workers import TaskWorker
 from ui.widgets.common import (
     FlowLayout,
     configure_accessible_table,
@@ -43,6 +45,141 @@ from ui.widgets.common import (
     show_export_success_dialog,
     show_friendly_error,
 )
+
+
+class _ClickableThumb(QLabel):
+    """Compact photo thumbnail that supports multiple photos and opens a gallery popup when clicked."""
+
+    clicked = Signal()
+
+    def __init__(self, empty_text: str, w: int = 112, h: int = 84, parent: QWidget | None = None) -> None:
+        super().__init__(empty_text, parent)
+        self._empty_text = empty_text
+        self._photo_paths: list[str] = []
+        self._photo_path = ""
+        self.setFixedSize(w, h)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setWordWrap(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setStyleSheet(
+            "border: 1px dashed #94A3B8; border-radius: 8px; color: #64748B; "
+            "font-size: 8.5pt; padding: 4px; background: #F8FAFC;"
+        )
+
+    def mousePressEvent(self, event) -> None:
+        if self._photo_paths:
+            self.clicked.emit()
+        super().mousePressEvent(event)
+
+    def set_photo(self, path_str: str) -> int:
+        paths = parse_photo_paths(path_str)
+        self._photo_paths = []
+        self._photo_path = ""
+        if not paths:
+            self.setPixmap(QPixmap())
+            self.setText(self._empty_text)
+            self.setToolTip("")
+            return 0
+
+        valid_local: list[str] = []
+        has_remote = False
+        remote_url = ""
+        for raw in paths:
+            if is_safe_http_url(raw):
+                has_remote = True
+                remote_url = raw
+                continue
+            if "\x00" in raw:
+                continue
+            try:
+                p = Path(raw)
+                if p.exists() and p.is_file():
+                    valid_local.append(str(p))
+            except (OSError, ValueError):
+                continue
+
+        if valid_local:
+            self._photo_paths = valid_local
+            self._photo_path = valid_local[-1]
+            pm = QPixmap(self._photo_path)
+            if not pm.isNull():
+                self.setPixmap(
+                    pm.scaled(
+                        self.width() - 6,
+                        self.height() - 6,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
+                cnt = len(valid_local)
+                self.setToolTip(f"共 {cnt} 張照片，點擊開啟全部大圖檢視" if cnt > 1 else "點擊檢視大圖")
+                return cnt
+
+        if has_remote:
+            self.setPixmap(QPixmap())
+            self.setText("雲端打卡照")
+            self.setToolTip(remote_url)
+            return len(paths)
+
+        self.setPixmap(QPixmap())
+        self.setText(self._empty_text)
+        self.setToolTip("")
+        return 0
+
+
+class _PhotoGalleryDialog(QDialog):
+    """Multi-photo full-size preview dialog with Previous / Next controls."""
+
+    def __init__(self, paths: list[str], title: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._paths = [p for p in paths if Path(p).exists()]
+        self._title = title
+        self._idx = max(0, len(self._paths) - 1)
+        self.resize(780, 600)
+
+        lay = QVBoxLayout(self)
+        self._img_lbl = QLabel()
+        self._img_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._img_lbl.setStyleSheet("background: #0F172A; border-radius: 8px;")
+        lay.addWidget(self._img_lbl, 1)
+
+        nav = QHBoxLayout()
+        self._btn_prev = QPushButton("◀ 上一張")
+        self._btn_prev.clicked.connect(self._prev)
+        self._lbl_info = QLabel()
+        self._lbl_info.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._btn_next = QPushButton("下一張 ▶")
+        self._btn_next.clicked.connect(self._next)
+        nav.addWidget(self._btn_prev)
+        nav.addWidget(self._lbl_info, 1)
+        nav.addWidget(self._btn_next)
+        lay.addLayout(nav)
+
+        self._render()
+
+    def _prev(self) -> None:
+        if self._idx > 0:
+            self._idx -= 1
+            self._render()
+
+    def _next(self) -> None:
+        if self._idx < len(self._paths) - 1:
+            self._idx += 1
+            self._render()
+
+    def _render(self) -> None:
+        if not self._paths:
+            return
+        p = Path(self._paths[self._idx])
+        self.setWindowTitle(f"{self._title}（第 {self._idx + 1} / {len(self._paths)} 張）— {p.name}")
+        pm = QPixmap(str(p))
+        if not pm.isNull():
+            self._img_lbl.setPixmap(
+                pm.scaled(740, 510, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            )
+        self._lbl_info.setText(f"第 {self._idx + 1} / {len(self._paths)} 張  ·  {p.name}")
+        self._btn_prev.setEnabled(self._idx > 0)
+        self._btn_next.setEnabled(self._idx < len(self._paths) - 1)
 
 
 class _DispatchDialog(QDialog):
@@ -107,15 +244,23 @@ class _DispatchDialog(QDialog):
 
 
 class FieldDispatchView(BaseModuleView):
-    """Clean 2-pane + collapsible photo proof drawer for cleaning/field dispatch & check-ins."""
+    """Clean 2-pane MQTT-powered field dispatch & photo check-in workspace."""
+
+    _mqtt_refresh_signal = Signal()
+    _mqtt_status_signal = Signal(bool, str)
 
     def __init__(self, service: FieldDispatchService, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.service = service
-        self._lan_server = LanMobileServer(self.service.db, self.service.config, port=8765)
-        self._lan_poll_timer = QTimer(self)
-        self._lan_poll_timer.setInterval(4000)
-        self._lan_poll_timer.timeout.connect(self.on_refresh)
+        self._mqtt_worker: TaskWorker | None = None
+        self._mqtt_sync = MqttSyncClient(
+            self.service.db,
+            self.service.config,
+            on_data_changed=self._mqtt_refresh_signal.emit,
+            on_status_changed=self._mqtt_status_signal.emit,
+        )
+        self._mqtt_refresh_signal.connect(self.on_refresh)
+        self._mqtt_status_signal.connect(self._on_mqtt_status_changed)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 10, 12, 10)
@@ -123,11 +268,11 @@ class FieldDispatchView(BaseModuleView):
 
         root.addWidget(
             create_step_guide(
-                "外勤派班與照片打卡：建立清潔／外勤派班單，本機直接匯入員工到場／完工照片並由主管驗收；已預留 Server／域名 API 接口，日後填入網址即可對接員工手機端。"
+                "外勤派班與照片打卡：點綠色「啟動 MQTT 4G/5G 手機端」即可透過雲端 MQTT 與員工手機即時互傳派班、現場拍照打卡與主管驗收結果。"
             )
         )
 
-        # ---- Top Bar: Single Primary CTA + Overflow + Server Sync Status Badge ----
+        # ---- Top Bar: Clean MQTT-only controls ----
         bar = FlowLayout(h_spacing=8, v_spacing=6)
 
         btn_new = QPushButton("新增派班任務")
@@ -135,32 +280,23 @@ class FieldDispatchView(BaseModuleView):
         btn_new.clicked.connect(self._on_new_dispatch)
         bar.addWidget(btn_new)
 
-        btn_checkin = QPushButton("上傳到場打卡照…")
-        btn_checkin.clicked.connect(lambda: self._on_upload_photo("checkin"))
-        bar.addWidget(btn_checkin)
+        self.btn_mqtt_sync = QPushButton("啟動 MQTT 4G/5G 手機端")
+        self.btn_mqtt_sync.setCheckable(True)
+        self.btn_mqtt_sync.setProperty("teal", True)
+        self.btn_mqtt_sync.setToolTip("透過 EMQX Cloud MQTT 與員工 4G/5G 手機即時雙向同步派班、拍照打卡與請假")
+        self.btn_mqtt_sync.toggled.connect(self._on_toggle_mqtt)
+        bar.addWidget(self.btn_mqtt_sync)
 
-        btn_checkout = QPushButton("上傳完工打卡照…")
-        btn_checkout.clicked.connect(lambda: self._on_upload_photo("checkout"))
-        bar.addWidget(btn_checkout)
-
-        self.btn_lan_server = QPushButton("啟動同 Wi-Fi 手機端")
-        self.btn_lan_server.setCheckable(True)
-        self.btn_lan_server.setProperty("teal", True)
-        self.btn_lan_server.setToolTip("啟動本機區域網路服務，讓同一 Wi-Fi 的 iPhone / Android 手機直接開啟網頁拍照打卡與請假")
-        self.btn_lan_server.toggled.connect(self._on_toggle_lan_server)
-        bar.addWidget(self.btn_lan_server)
-
-        btn_more = QPushButton("⋯ 更多與伺服器同步")
+        btn_more = QPushButton("⋯ 更多操作")
         btn_more.setProperty("ghost", True)
         menu = QMenu(self)
-        menu.addAction("載入清潔公司範例派班", self.on_load_sample_data)
-        menu.addAction("複製同 Wi-Fi 手機打卡網址", self._on_copy_lan_url)
-        menu.addAction("在本機瀏覽器預覽手機版畫面", self._on_open_lan_browser)
-        menu.addAction("匯出客戶完工驗收報告 (Excel + 網頁)", self._on_export_report)
+        menu.addAction("複製 4G/5G 手機直連網址", self._on_copy_mqtt_mobile_url)
+        menu.addAction("立即推送最新派班至 MQTT", self.publish_mqtt_if_connected)
         menu.addSeparator()
-        menu.addAction("測試遠端同步伺服器連線 (API Health)", self._on_test_sync)
-        menu.addAction("推送待出發派班至員工手機端 (POST /dispatch/push)", self._on_push_server)
-        menu.addAction("從伺服器拉取員工手機打卡 (GET /checkin/pull)", self._on_pull_server)
+        menu.addAction("本機上傳到場打卡照（可多選）…", lambda: self._on_upload_photo("checkin"))
+        menu.addAction("本機上傳完工驗收照（可多選）…", lambda: self._on_upload_photo("checkout"))
+        menu.addAction("載入清潔公司範例派班", self.on_load_sample_data)
+        menu.addAction("匯出客戶完工驗收報告 (Excel + 網頁)", self._on_export_report)
         menu.addSeparator()
         menu.addAction("刪除選取派班單", self._on_delete_dispatch)
         btn_more.setMenu(menu)
@@ -169,7 +305,7 @@ class FieldDispatchView(BaseModuleView):
         self.sync_badge = QLabel()
         bar.addWidget(self.sync_badge)
 
-        self.btn_toggle_right = QPushButton("收合打卡預覽")
+        self.btn_toggle_right = QPushButton("收合驗收面板")
         self.btn_toggle_right.setCheckable(True)
         self.btn_toggle_right.setChecked(True)
         self.btn_toggle_right.setProperty("ghost", True)
@@ -192,112 +328,204 @@ class FieldDispatchView(BaseModuleView):
         self.table.currentCellChanged.connect(lambda r, *_: self._on_row_selected(r))
         self.splitter.addWidget(self.table)
 
-        # Right collapsible photo proof & supervisor sign-off pane
-        self.right_pane = QGroupBox("打卡照片與主管驗收")
+        # Right pane: Clean metadata + review controls + compact bottom-left checkout thumbnail box
+        self.right_pane = QGroupBox("派班詳情與主管驗收")
         r_lay = QVBoxLayout(self.right_pane)
-        r_lay.setSpacing(8)
+        r_lay.setSpacing(10)
 
-        self.lbl_meta = QLabel("點選左側任一派班單查看打卡照片與進行驗收。")
+        self.lbl_meta = QLabel("點選左側任一派班單查看詳情與進行驗收。")
         self.lbl_meta.setWordWrap(True)
         r_lay.addWidget(self.lbl_meta)
 
-        r_lay.addWidget(QLabel("到場打卡照："))
-        self.img_checkin = QLabel("尚未上傳到場照片")
-        self.img_checkin.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.img_checkin.setMinimumHeight(130)
-        self.img_checkin.setStyleSheet("border: 1px dashed #94A3B8; border-radius: 6px; color: #64748B;")
-        r_lay.addWidget(self.img_checkin)
+        # Compact check-in preview row
+        in_row = QHBoxLayout()
+        in_col = QVBoxLayout()
+        self.lbl_in_title = QLabel("到場打卡照")
+        self.lbl_in_title.setStyleSheet("font-size: 9pt; font-weight: 700; color: #475569;")
+        self.img_checkin = _ClickableThumb("尚未打卡", w=120, h=86)
+        self.img_checkin.clicked.connect(lambda: self._open_full_photo(self.img_checkin._photo_paths, "到場打卡照"))
+        in_col.addWidget(self.lbl_in_title)
+        in_col.addWidget(self.img_checkin)
+        in_row.addLayout(in_col)
+        in_row.addStretch(1)
+        r_lay.addLayout(in_row)
 
-        r_lay.addWidget(QLabel("完工驗收照："))
-        self.img_checkout = QLabel("尚未上傳完工照片")
-        self.img_checkout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.img_checkout.setMinimumHeight(130)
-        self.img_checkout.setStyleSheet("border: 1px dashed #94A3B8; border-radius: 6px; color: #64748B;")
-        r_lay.addWidget(self.img_checkout)
+        r_lay.addStretch(1)
 
+        # Bottom-left compact checkout acceptance photo tile + right-side supervisor sign-off controls
+        bottom_row = QHBoxLayout()
+        bottom_row.setSpacing(10)
+
+        out_col = QVBoxLayout()
+        out_col.setSpacing(4)
+        self.lbl_out_title = QLabel("完工驗收照")
+        self.lbl_out_title.setStyleSheet("font-size: 9pt; font-weight: 700; color: #0F766E;")
+        self.img_checkout = _ClickableThumb("尚未上傳\n完工照", w=116, h=84)
+        self.img_checkout.clicked.connect(lambda: self._open_full_photo(self.img_checkout._photo_paths, "完工驗收照"))
+        out_col.addWidget(self.lbl_out_title)
+        out_col.addWidget(self.img_checkout)
+        bottom_row.addLayout(out_col, 0)
+
+        review_col = QVBoxLayout()
+        review_col.setSpacing(6)
         self.note_edit = QLineEdit()
-        self.note_edit.setPlaceholderText("輸入主管驗收備註（選填）…")
-        r_lay.addWidget(self.note_edit)
+        self.note_edit.setPlaceholderText("輸入主管驗收備註…")
+        review_col.addStretch(1)
+        review_col.addWidget(self.note_edit)
 
-        rev_row = QHBoxLayout()
+        rev_btns = QHBoxLayout()
+        rev_btns.setSpacing(6)
         btn_ok = QPushButton("主管驗收通過")
         btn_ok.setProperty("teal", True)
         btn_ok.clicked.connect(lambda: self._on_review(True))
         btn_redo = QPushButton("退回重做")
         btn_redo.setProperty("danger", True)
         btn_redo.clicked.connect(lambda: self._on_review(False))
-        rev_row.addWidget(btn_ok)
-        rev_row.addWidget(btn_redo)
-        r_lay.addLayout(rev_row)
-        r_lay.addStretch(1)
+        rev_btns.addWidget(btn_ok)
+        rev_btns.addWidget(btn_redo)
+        review_col.addLayout(rev_btns)
+        bottom_row.addLayout(review_col, 1)
+
+        r_lay.addLayout(bottom_row)
 
         self.splitter.addWidget(self.right_pane)
-        self.splitter.setSizes([760, 340])
+        self.splitter.setSizes([760, 355])
         root.addWidget(self.splitter, 1)
 
         self.on_refresh()
 
+    def _open_full_photo(self, paths: list[str] | str, title: str) -> None:
+        if isinstance(paths, str):
+            paths = [paths] if paths else []
+        valid = [p for p in paths if p and Path(p).exists()]
+        if not valid:
+            return
+        dlg = _PhotoGalleryDialog(valid, title, parent=self)
+        dlg.exec()
+
+    def _update_photo_tiles(self, task: dict | None) -> None:
+        if not task:
+            self.img_checkin.set_photo("")
+            self.img_checkout.set_photo("")
+            self.lbl_in_title.setText("到場打卡照")
+            self.lbl_out_title.setText("完工驗收照")
+            return
+        in_cnt = self.img_checkin.set_photo(task.get("checkin_photo", ""))
+        out_cnt = self.img_checkout.set_photo(task.get("checkout_photo", ""))
+        self.lbl_in_title.setText(f"到場打卡照（共 {in_cnt} 張）" if in_cnt > 1 else "到場打卡照")
+        self.lbl_out_title.setText(f"完工驗收照（共 {out_cnt} 張）" if out_cnt > 1 else "完工驗收照")
+
     def _toggle_right_pane(self, show: bool) -> None:
         self.right_pane.setVisible(show)
-        self.btn_toggle_right.setText("收合打卡預覽" if show else "顯示打卡預覽")
+        self.btn_toggle_right.setText("收合驗收面板" if show else "顯示驗收面板")
 
     def _refresh_sync_badge(self) -> None:
-        if self._lan_server.is_running:
+        code = self.service.config.company_bind_code or "AIWORK88"
+        if self._mqtt_sync.is_connected:
             self.sync_badge.setObjectName("OnlineBadgeOn")
-            code = self.service.config.company_bind_code or "AIWORK88"
-            self.sync_badge.setText(f"手機網址：{self._lan_server.lan_url} ｜ 綁定碼：{code}")
-        elif self.service.sync_client.is_configured:
-            self.sync_badge.setObjectName("OnlineBadgeOn")
-            self.sync_badge.setText(f"遠端同步已設定：{self.service.sync_client.base_url}")
+            self.sync_badge.setText(f"MQTT 4G/5G 已連線 ｜ 綁定碼：{code}")
+        elif self.service.config.is_mqtt_configured:
+            self.sync_badge.setObjectName("OnlineBadgeOff")
+            self.sync_badge.setText(f"MQTT 待啟動（綁定碼：{code}）")
         else:
             self.sync_badge.setObjectName("OnlineBadgeOff")
-            self.sync_badge.setText("未開啟手機服務（按綠色按鈕啟動同 Wi-Fi 打卡）")
+            self.sync_badge.setText("尚未設定 MQTT Broker（請至系統設定填入）")
         self.sync_badge.style().unpolish(self.sync_badge)
         self.sync_badge.style().polish(self.sync_badge)
 
-    def _on_toggle_lan_server(self, checked: bool) -> None:
-        if checked:
-            try:
-                url = self._lan_server.start()
-                self._lan_poll_timer.start()
-                self.btn_lan_server.setText("停止手機打卡服務")
-                self._refresh_sync_badge()
-                self.status_message.emit(f"已啟動同 Wi-Fi 手機端：{url}（手機連同一 Wi-Fi 開啟瀏覽器輸入此網址即可拍照打卡與請假）")
-            except Exception as exc:
-                self.btn_lan_server.blockSignals(True)
-                self.btn_lan_server.setChecked(False)
-                self.btn_lan_server.blockSignals(False)
-                show_friendly_error(self, "無法啟動手機服務", f"連接埠 8765 可能已被佔用或遭防火牆攔截：{exc}")
-        else:
-            self.stop_lan_server()
+    def _on_mqtt_status_changed(self, connected: bool, msg: str) -> None:
+        self._refresh_sync_badge()
+        if not connected and self.btn_mqtt_sync.isChecked():
+            self.btn_mqtt_sync.setText("MQTT 已斷線（等待重連…）")
+        elif connected and self.btn_mqtt_sync.isChecked():
+            self.btn_mqtt_sync.setText("停止 MQTT 連線")
+        if msg:
+            self.status_message.emit(msg)
 
-    def stop_lan_server(self) -> None:
-        self._lan_poll_timer.stop()
-        self._lan_server.stop()
-        self.btn_lan_server.blockSignals(True)
-        self.btn_lan_server.setChecked(False)
-        self.btn_lan_server.setText("啟動同 Wi-Fi 手機端")
-        self.btn_lan_server.blockSignals(False)
+    def _on_toggle_mqtt(self, checked: bool) -> None:
+        if checked:
+            if self._mqtt_worker is not None and self._mqtt_worker.isRunning():
+                return
+            self.btn_mqtt_sync.setEnabled(False)
+            self.btn_mqtt_sync.setText("連線 EMQX MQTT 中…")
+            worker = TaskWorker(self._mqtt_sync.start, pass_callbacks=False)
+            self._mqtt_worker = worker
+
+            def _done(res: object) -> None:
+                ok, msg = res if isinstance(res, tuple) and len(res) == 2 else (False, "MQTT 連線異常")
+                self.btn_mqtt_sync.setEnabled(True)
+                if ok:
+                    self.btn_mqtt_sync.setText("停止 MQTT 連線")
+                    self._refresh_sync_badge()
+                    self.status_message.emit(str(msg))
+                else:
+                    self.btn_mqtt_sync.blockSignals(True)
+                    self.btn_mqtt_sync.setChecked(False)
+                    self.btn_mqtt_sync.setText("啟動 MQTT 4G/5G 手機端")
+                    self.btn_mqtt_sync.blockSignals(False)
+                    self._refresh_sync_badge()
+                    show_friendly_error(self, "無法啟動 MQTT 跨網同步", str(msg))
+
+            def _err(err_msg: str) -> None:
+                self.btn_mqtt_sync.setEnabled(True)
+                self.btn_mqtt_sync.blockSignals(True)
+                self.btn_mqtt_sync.setChecked(False)
+                self.btn_mqtt_sync.setText("啟動 MQTT 4G/5G 手機端")
+                self.btn_mqtt_sync.blockSignals(False)
+                self._refresh_sync_badge()
+                show_friendly_error(self, "無法啟動 MQTT 跨網同步", err_msg)
+
+            worker.finished_ok.connect(_done)
+            worker.failed.connect(_err)
+            worker.start()
+        else:
+            self.stop_mqtt_sync()
+
+    def stop_mqtt_sync(self) -> None:
+        self._mqtt_sync.stop()
+        self.btn_mqtt_sync.setEnabled(True)
+        self.btn_mqtt_sync.blockSignals(True)
+        self.btn_mqtt_sync.setChecked(False)
+        self.btn_mqtt_sync.setText("啟動 MQTT 4G/5G 手機端")
+        self.btn_mqtt_sync.blockSignals(False)
         self._refresh_sync_badge()
 
-    def _on_copy_lan_url(self) -> None:
-        if not self._lan_server.is_running:
-            self.btn_lan_server.setChecked(True)
-        if not self._lan_server.is_running:
-            return
-        url = self._lan_server.lan_url
-        QApplication.clipboard().setText(url)
-        self.status_message.emit(f"已複製手機打卡網址：{url}")
+    def publish_mqtt_if_connected(self) -> None:
+        if self._mqtt_sync.is_connected:
+            try:
+                self._mqtt_sync.publish_all_state()
+            except Exception:
+                pass
 
-    def _on_open_lan_browser(self) -> None:
-        if not self._lan_server.is_running:
-            self.btn_lan_server.setChecked(True)
-        if not self._lan_server.is_running:
+    def _on_copy_mqtt_mobile_url(self) -> None:
+        cfg = self.service.config
+        if not cfg.is_mqtt_configured:
+            show_friendly_error(self, "尚未設定 MQTT", "請先在「系統設定 → 進階設定」填寫 EMQX Broker 網址與帳密。")
             return
-        QDesktopServices.openUrl(QUrl(self._lan_server.local_url))
+        frag = urlencode({
+            "b": cfg.mqtt_broker_host.strip(),
+            "p": str(cfg.mqtt_ws_port or 8084),
+            "u": cfg.mqtt_username.strip(),
+            "w": cfg.mqtt_password.strip(),
+            "c": (cfg.company_bind_code or "AIWORK88").strip().upper(),
+        })
+        repo = (cfg.update_repo or DEFAULT_UPDATE_REPO).strip().strip("/")
+        if "/" in repo:
+            owner, repo_name = repo.split("/", 1)
+            base_url = f"https://{owner.lower()}.github.io/{repo_name}/mobile.html"
+        else:
+            base_url = "https://gintokiollos.github.io/AIWORK/mobile.html"
+        url = f"{base_url}#{frag}"
+        QApplication.clipboard().setText(url)
+        self.status_message.emit("已複製 4G/5G MQTT 手機直連網址（傳給員工點開即自動綁定）！")
 
     def on_config_changed(self) -> None:
         self._refresh_sync_badge()
+        if self._mqtt_sync.is_connected and self._mqtt_sync.needs_reconnect():
+            self.stop_mqtt_sync()
+            self.btn_mqtt_sync.setChecked(True)
+            return
+        self.publish_mqtt_if_connected()
 
     def on_refresh(self) -> None:
         self._refresh_sync_badge()
@@ -355,14 +583,12 @@ class FieldDispatchView(BaseModuleView):
             )
             if not self.note_edit.hasFocus():
                 self.note_edit.setText(str(cur_t.get("supervisor_note") or ""))
-            self._show_photo(self.img_checkin, cur_t.get("checkin_photo", ""), "尚未上傳到場照片")
-            self._show_photo(self.img_checkout, cur_t.get("checkout_photo", ""), "尚未上傳完工照片")
+            self._update_photo_tiles(cur_t)
 
     def _clear_detail_pane(self) -> None:
-        self.lbl_meta.setText("點選左側任一派班單查看打卡照片與進行驗收。")
+        self.lbl_meta.setText("點選左側任一派班單查看詳情與進行驗收。")
         self.note_edit.clear()
-        self._show_photo(self.img_checkin, "", "尚未上傳到場照片")
-        self._show_photo(self.img_checkout, "", "尚未上傳完工照片")
+        self._update_photo_tiles(None)
 
     def _current_task(self) -> dict | None:
         row = self.table.currentRow()
@@ -384,35 +610,12 @@ class FieldDispatchView(BaseModuleView):
             f"狀態：{t['status']}｜同步：{t.get('sync_state', '本機儲存')}"
         )
         self.note_edit.setText(str(t.get("supervisor_note") or ""))
-        self._show_photo(self.img_checkin, t.get("checkin_photo", ""), "尚未上傳到場照片")
-        self._show_photo(self.img_checkout, t.get("checkout_photo", ""), "尚未上傳完工照片")
-
-    def _show_photo(self, lbl: QLabel, path_str: str, empty_text: str) -> None:
-        raw = str(path_str or "").strip()
-        if not raw:
-            lbl.setPixmap(QPixmap())
-            lbl.setText(empty_text)
-            return
-        if is_safe_http_url(raw):
-            lbl.setPixmap(QPixmap())
-            lbl.setText("雲端打卡照片（匯出報告可檢視）")
-            return
-        if "\x00" not in raw:
-            try:
-                p = Path(raw)
-                if p.exists() and p.is_file():
-                    pm = QPixmap(str(p))
-                    if not pm.isNull():
-                        lbl.setPixmap(pm.scaled(280, 140, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-                        return
-            except (OSError, ValueError):
-                pass
-        lbl.setPixmap(QPixmap())
-        lbl.setText(empty_text)
+        self._update_photo_tiles(t)
 
     def on_load_sample_data(self) -> None:
         cnt = self.service.load_sample_data()
         self.on_refresh()
+        self.publish_mqtt_if_connected()
         self.status_message.emit(f"已載入 {cnt} 筆清潔公司外勤派班範例。")
 
     def _on_new_dispatch(self) -> None:
@@ -422,6 +625,7 @@ class FieldDispatchView(BaseModuleView):
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.service.db.add_field_dispatch(dlg.get_data())
             self.on_refresh()
+            self.publish_mqtt_if_connected()
             self.status_message.emit("已建立外勤派班任務。")
 
     def _on_upload_photo(self, kind: str) -> None:
@@ -429,27 +633,30 @@ class FieldDispatchView(BaseModuleView):
         if not t:
             show_friendly_error(self, "未選取派班單", "請先在左側表格點選一筆派班任務。")
             return
-        path, _ = QFileDialog.getOpenFileName(
-            self, "選取員工打卡照片", "", "圖片檔案 (*.jpg *.jpeg *.png *.webp *.bmp)"
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "選取員工打卡照片（可按 Ctrl/Shift 多選）", "", "圖片檔案 (*.jpg *.jpeg *.png *.webp *.bmp)"
         )
-        if not path:
+        if not paths:
             return
         try:
-            self.service.attach_checkin_photo(int(t["task_id"]), Path(path), kind=kind)
+            self.service.attach_checkin_photos(int(t["task_id"]), [Path(p) for p in paths], kind=kind)
         except Exception as exc:
             show_friendly_error(self, "上傳打卡照片失敗", str(exc))
             return
         self.on_refresh()
-        self.status_message.emit(f"已為派單 #{t['task_id']} 附上{'到場' if kind == 'checkin' else '完工'}打卡照片。")
+        self.publish_mqtt_if_connected()
+        label = "到場" if kind == "checkin" else "完工"
+        self.status_message.emit(f"已為派單 #{t['task_id']} 附上 {len(paths)} 張{label}打卡照片。")
 
     def _on_review(self, approved: bool) -> None:
         t = self._current_task()
         if not t:
             show_friendly_error(self, "未選取派班單", "請先點選一筆派班任務再進行驗收。")
             return
-        res = self.service.review_task(int(t["task_id"]), approved=approved, note=self.note_edit.text())
+        _ok, msg = self.service.review_task(int(t["task_id"]), approved=approved, note=self.note_edit.text())
         self.on_refresh()
-        self.status_message.emit(res.message)
+        self.publish_mqtt_if_connected()
+        self.status_message.emit(msg)
 
     def _on_delete_dispatch(self) -> None:
         t = self._current_task()
@@ -458,6 +665,7 @@ class FieldDispatchView(BaseModuleView):
         if QMessageBox.question(self, "確認刪除", f"確定要刪除派單 #{t['task_id']} 嗎？") == QMessageBox.StandardButton.Yes:
             self.service.db.delete_field_dispatch(int(t["task_id"]))
             self.on_refresh()
+            self.publish_mqtt_if_connected()
 
     def _on_export_report(self) -> None:
         xlsx_p, html_p = self.service.export_completion_report(get_exports_dir() / "dispatch")
@@ -469,20 +677,3 @@ class FieldDispatchView(BaseModuleView):
             xlsx_p,
             preview_file=html_p,
         )
-
-    def _on_test_sync(self) -> None:
-        res = self.service.sync_client.health_check()
-        if res.ok:
-            QMessageBox.information(self, "同步伺服器連線正常", res.message)
-        else:
-            QMessageBox.information(self, "遠端同步接口狀態", res.message)
-
-    def _on_push_server(self) -> None:
-        res = self.service.push_pending_to_server()
-        self.on_refresh()
-        QMessageBox.information(self, "推送派班至員工端", res.message)
-
-    def _on_pull_server(self) -> None:
-        res = self.service.pull_remote_checkins()
-        self.on_refresh()
-        QMessageBox.information(self, "拉取手機端打卡", res.message)

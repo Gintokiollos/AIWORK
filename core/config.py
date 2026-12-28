@@ -19,7 +19,7 @@ SECRET_ENV_KEYS = (
     "EMBEDDING_API_KEY",
     "VIDEO_API_KEY",
     "UPDATE_GITHUB_TOKEN",
-    "SYNC_API_TOKEN",
+    "MQTT_PASSWORD",
 )
 
 ALL_TOGGLEABLE_MODULES: list[tuple[str, str]] = [
@@ -91,10 +91,17 @@ class AppConfig:
     auto_check_updates: bool = True
     industry_profile: str = "full"
     enabled_modules: str = ""  # comma-separated module keys for custom profile
-    company_bind_code: str = "AIWORK88"  # short code for employee mobile binding on LAN
-    sync_server_url: str = ""  # reserved external Server / domain URL for mobile field sync
-    sync_api_token: str = ""   # reserved Bearer token for remote sync server (DPAPI encrypted)
+    company_bind_code: str = "AIWORK88"  # short code for employee mobile MQTT binding
+    mqtt_broker_host: str = ""  # e.g. s6c2e6c2.aka.ap-southeast-1.emqxsl.com
+    mqtt_broker_port: int = 8883
+    mqtt_ws_port: int = 8084
+    mqtt_username: str = ""
+    mqtt_password: str = ""     # DPAPI encrypted in .env
     extra: Dict[str, str] = field(default_factory=dict)
+
+    @property
+    def is_mqtt_configured(self) -> bool:
+        return bool((self.mqtt_broker_host or "").strip())
 
     def get_enabled_module_keys(self) -> set[str]:
         """Return active module keys based on selected industry template (always includes 'home')."""
@@ -214,8 +221,11 @@ class AppConfig:
             industry_profile=get("INDUSTRY_PROFILE", "full").strip().lower() or "full",
             enabled_modules=get("ENABLED_MODULES", ""),
             company_bind_code=get("COMPANY_BIND_CODE", "AIWORK88").strip().upper() or "AIWORK88",
-            sync_server_url=get("SYNC_SERVER_URL", ""),
-            sync_api_token=get("SYNC_API_TOKEN", ""),
+            mqtt_broker_host=get("MQTT_BROKER_HOST", ""),
+            mqtt_broker_port=get_int("MQTT_BROKER_PORT", 8883, min_val=1, max_val=65535),
+            mqtt_ws_port=get_int("MQTT_WS_PORT", 8084, min_val=1, max_val=65535),
+            mqtt_username=get("MQTT_USERNAME", ""),
+            mqtt_password=get("MQTT_PASSWORD", ""),
         )
         # Auto-migrate any plaintext API keys in the default runtime .env to DPAPI encrypted storage
         if (
@@ -273,8 +283,11 @@ class AppConfig:
             "INDUSTRY_PROFILE": str(self.industry_profile or "full").replace("\r", "").replace("\n", "").strip(),
             "ENABLED_MODULES": str(self.enabled_modules or "").replace("\r", "").replace("\n", "").strip(),
             "COMPANY_BIND_CODE": str(self.company_bind_code or "AIWORK88").replace("\r", "").replace("\n", "").strip().upper(),
-            "SYNC_SERVER_URL": str(self.sync_server_url or "").replace("\r", "").replace("\n", "").strip(),
-            "SYNC_API_TOKEN": str(self.sync_api_token or "").replace("\r", "").replace("\n", "").strip(),
+            "MQTT_BROKER_HOST": str(self.mqtt_broker_host or "").replace("\r", "").replace("\n", "").strip(),
+            "MQTT_BROKER_PORT": str(self.mqtt_broker_port),
+            "MQTT_WS_PORT": str(self.mqtt_ws_port),
+            "MQTT_USERNAME": str(self.mqtt_username or "").replace("\r", "").replace("\n", "").strip(),
+            "MQTT_PASSWORD": str(self.mqtt_password or "").replace("\r", "").replace("\n", "").strip(),
         }
         lines = ["# 本機環境設定檔（由桌面工作台自動儲存，金鑰已以系統級 DPAPI 加密保護）"]
         for k, v in env_updates.items():
