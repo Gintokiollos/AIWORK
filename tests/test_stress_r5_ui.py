@@ -61,7 +61,7 @@ def test_all_10_views_empty_state_actions_no_crash(
     _patch_dialogs(monkeypatch)
     win = MainWindow(config=mock_config, db_path=tmp_path / "r5_empty.db")
     try:
-        assert len(win.module_entries) == 10
+        assert len(win.module_entries) == 11
         for idx, (_name, view) in enumerate(win.module_entries):
             win.navigate_to_module(idx)
             app.processEvents()

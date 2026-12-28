@@ -31,6 +31,7 @@ ALL_TOGGLEABLE_MODULES: list[tuple[str, str]] = [
     ("video", "腳本剪輯"),
     ("image", "工程巡查"),
     ("dispatch", "外勤派班打卡"),
+    ("cctv", "監控電視牆"),
     ("hr", "人力資源"),
     ("doc", "文檔歸檔"),
     ("kb", "企業知識庫"),
@@ -40,19 +41,19 @@ ALL_TOGGLEABLE_MODULES: list[tuple[str, str]] = [
 INDUSTRY_PROFILES: dict[str, tuple[str, list[str]]] = {
     "full": (
         "全功能標準版（顯示全部模組）",
-        ["quote", "report", "video", "image", "dispatch", "hr", "doc", "kb", "log"],
+        ["quote", "report", "video", "image", "dispatch", "cctv", "hr", "doc", "kb", "log"],
     ),
     "engineering": (
-        "工程／機電公司模版（招標＋報價＋巡查＋人事）",
-        ["quote", "report", "image", "hr", "doc", "kb", "log"],
+        "工程／機電公司模版（招標＋報價＋巡查＋監控＋人事）",
+        ["quote", "report", "image", "cctv", "hr", "doc", "kb", "log"],
     ),
     "cleaning": (
         "清潔／外判服務公司模版（派班打卡＋報價＋人事）",
         ["dispatch", "quote", "hr", "doc", "kb", "log"],
     ),
     "property": (
-        "物業設施管理模版（派班打卡＋巡查＋報價＋人事）",
-        ["dispatch", "image", "quote", "hr", "doc", "kb", "log"],
+        "物業設施管理模版（派班打卡＋監控電視牆＋巡查＋報價＋人事）",
+        ["dispatch", "cctv", "image", "quote", "hr", "doc", "kb", "log"],
     ),
     "general": (
         "一般商務行政模版（報價＋人事＋文檔＋知識庫）",
@@ -60,7 +61,7 @@ INDUSTRY_PROFILES: dict[str, tuple[str, list[str]]] = {
     ),
     "custom": (
         "自訂啟用模組（手動勾選）",
-        ["quote", "report", "video", "image", "dispatch", "hr", "doc", "kb", "log"],
+        ["quote", "report", "video", "image", "dispatch", "cctv", "hr", "doc", "kb", "log"],
     ),
 }
 

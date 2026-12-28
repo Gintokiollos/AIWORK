@@ -196,6 +196,20 @@ class WorkbenchDB:
                     sync_state TEXT DEFAULT '本機儲存',
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS cctv_cameras (
+                    cam_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    ip_address TEXT NOT NULL,
+                    port INTEGER DEFAULT 554,
+                    stream_url TEXT NOT NULL UNIQUE,
+                    username TEXT DEFAULT '',
+                    password TEXT DEFAULT '',
+                    location TEXT DEFAULT '',
+                    protocol TEXT DEFAULT 'RTSP',
+                    enabled INTEGER DEFAULT 1,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             # Safe schema migration for existing DBs missing newer columns
@@ -728,3 +742,76 @@ class WorkbenchDB:
     def delete_field_dispatch(self, task_id: int) -> None:
         with self.connect() as conn:
             conn.execute("DELETE FROM field_dispatches WHERE task_id = ?", (task_id,))
+
+    # ------------------------------------------------------------------
+    # Module 9: Local Network CCTV Cameras (Video Wall)
+    # ------------------------------------------------------------------
+    def upsert_cctv_camera(self, cam: Dict[str, Any]) -> int:
+        now = datetime.now().isoformat(timespec="seconds")
+        url = str(cam.get("stream_url", "")).strip()
+        if not url:
+            raise ValueError("鏡頭串流網址不可為空")
+        with self.connect() as conn:
+            existing = conn.execute(
+                "SELECT cam_id FROM cctv_cameras WHERE stream_url = ?", (url,)
+            ).fetchone()
+            if existing:
+                cam_id = int(existing["cam_id"])
+                conn.execute(
+                    """
+                    UPDATE cctv_cameras
+                    SET name = ?, ip_address = ?, port = ?, username = ?, password = ?,
+                        location = ?, protocol = ?, enabled = ?
+                    WHERE cam_id = ?
+                    """,
+                    (
+                        str(cam.get("name", "")).strip() or "監控鏡頭",
+                        str(cam.get("ip_address", "")).strip(),
+                        int(cam.get("port", 554) or 554),
+                        str(cam.get("username", "")).strip(),
+                        str(cam.get("password", "")).strip(),
+                        str(cam.get("location", "")).strip(),
+                        str(cam.get("protocol", "RTSP")).strip() or "RTSP",
+                        1 if cam.get("enabled", True) else 0,
+                        cam_id,
+                    ),
+                )
+                return cam_id
+            cur = conn.execute(
+                """
+                INSERT INTO cctv_cameras (
+                    name, ip_address, port, stream_url, username, password,
+                    location, protocol, enabled, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(cam.get("name", "")).strip() or "監控鏡頭",
+                    str(cam.get("ip_address", "")).strip(),
+                    int(cam.get("port", 554) or 554),
+                    url,
+                    str(cam.get("username", "")).strip(),
+                    str(cam.get("password", "")).strip(),
+                    str(cam.get("location", "")).strip(),
+                    str(cam.get("protocol", "RTSP")).strip() or "RTSP",
+                    1 if cam.get("enabled", True) else 0,
+                    now,
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def list_cctv_cameras(self, enabled_only: bool = False) -> List[Dict[str, Any]]:
+        sql = "SELECT * FROM cctv_cameras"
+        if enabled_only:
+            sql += " WHERE enabled = 1"
+        sql += " ORDER BY cam_id ASC"
+        with self.connect() as conn:
+            return [dict(r) for r in conn.execute(sql).fetchall()]
+
+    def delete_cctv_camera(self, cam_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM cctv_cameras WHERE cam_id = ?", (int(cam_id),))
+
+    def clear_demo_cctv_cameras(self) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM cctv_cameras WHERE stream_url LIKE 'demo://%'")

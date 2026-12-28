@@ -41,6 +41,7 @@ from core.updater import (
 )
 from core.version import APP_EXECUTABLE_NAME, APP_VERSION
 from core.video_adapter import VideoAdapter
+from services.cctv_wall import CCTVWallService
 from services.doc_organizer import DocOrganizerService
 from services.field_dispatch import FieldDispatchService
 from services.hr_service import HRService
@@ -52,6 +53,7 @@ from services.video_studio import VideoStudioService
 from ui.icons import make_icon
 from ui.theme import DEFAULT_FONT_PT, FONT_STEPS_PT, apply_app_theme
 from ui.views.base_view import BaseModuleView, wait_for_retired_workers
+from ui.views.cctv_wall_view import CCTVWallView
 from ui.views.doc_organizer_view import DocOrganizerView
 from ui.views.field_dispatch_view import FieldDispatchView
 from ui.views.home_view import HomeView
@@ -127,6 +129,7 @@ class MainWindow(QMainWindow):
         self.video_service = VideoStudioService(self.llm, self.video_adapter, self.db)
         self.hr_service = HRService(self.db, self.llm, self.config)
         self.dispatch_service = FieldDispatchService(self.db, self.config)
+        self.cctv_service = CCTVWallService(self.db)
 
         self.home_view = HomeView(db=self.db)
         self.doc_view = DocOrganizerView(self.doc_service)
@@ -140,8 +143,9 @@ class MainWindow(QMainWindow):
         self.task_log_view = TaskLogView(self.db)
         self.hr_view = HRView(self.hr_service)
         self.dispatch_view = FieldDispatchView(self.dispatch_service)
+        self.cctv_view = CCTVWallView(self.cctv_service)
 
-        # Ordered stack entries (indexed 0..9; keep 0..7 unchanged for backward compatibility)
+        # Ordered stack entries (indexed 0..10; keep 0..7 unchanged for backward compatibility)
         self.module_entries: list[tuple[str, BaseModuleView]] = [
             ("工作台總覽", self.home_view),      # 0
             ("報價方案", self.quote_view),       # 1
@@ -153,9 +157,10 @@ class MainWindow(QMainWindow):
             ("工作紀錄", self.task_log_view),    # 7
             ("人力資源", self.hr_view),          # 8
             ("外勤派班打卡", self.dispatch_view), # 9
+            ("監控電視牆", self.cctv_view),      # 10
         ]
         self._module_keys: list[str] = [
-            "home", "quote", "report", "video", "image", "doc", "kb", "log", "hr", "dispatch",
+            "home", "quote", "report", "video", "image", "doc", "kb", "log", "hr", "dispatch", "cctv",
         ]
         self._module_headers: list[tuple[str, str]] = [
             ("工作台總覽", "今日待辦提醒與常用作業快速入口"),
@@ -168,9 +173,10 @@ class MainWindow(QMainWindow):
             ("歷史工作紀錄", "追蹤所有成品歷程，雙擊直接開啟"),
             ("人力資源管理", "員工名冊、職安卡／藍卡到期預警、請假審批、薪資精算與 AI 招聘"),
             ("外勤派班與照片打卡", "清潔／外勤排班、員工手機掃碼拍照打卡與主管驗收"),
+            ("本地網路監控電視牆", "自動搜尋區網內所有監控鏡頭，並依螢幕數量自動全屏或 1分2／1分4／1分9 分配"),
         ]
         self._sidebar_icon_names = [
-            "home", "quote", "radar", "video", "blueprint", "folder", "book", "history", "users", "map_pin",
+            "home", "quote", "radar", "video", "blueprint", "folder", "book", "history", "users", "map_pin", "video",
         ]
         self._sidebar_tooltips = [
             "總覽首頁：今日提醒與快速入口",
@@ -183,12 +189,13 @@ class MainWindow(QMainWindow):
             "工作紀錄：查看歷史輸出並雙擊開啟檔案",
             "人力資源：員工名冊、職安卡／藍卡到期預警、請假審批、薪資試算與 AI 履歷篩選",
             "外勤派班打卡：清潔／外勤排班、員工手機拍照打卡與主管驗收",
+            "監控電視牆：自動搜尋同網段監控鏡頭並自動分配到所有螢幕（1分1 / 1分2 / 1分4 / 1分9）",
         ]
         # Grouped sidebar structure: (section_label_or_None, list of stack_indices or "settings")
         self._sidebar_groups: list[tuple[str | None, list[int | str]]] = [
             (None, [0]),
             ("客戶商機", [1, 2, 3]),
-            ("現場與外勤", [9, 4]),
+            ("現場與外勤", [9, 10, 4]),
             ("行政與人事", [8, 5, 6]),
             ("系統", [7, "settings"]),
         ]
@@ -591,6 +598,8 @@ class MainWindow(QMainWindow):
                 upd_w.wait(1500)
         if hasattr(self, "dispatch_view") and hasattr(self.dispatch_view, "stop_mqtt_sync"):
             self.dispatch_view.stop_mqtt_sync(persist=False)
+        if hasattr(self, "cctv_view") and hasattr(self.cctv_view, "stop_all_streams"):
+            self.cctv_view.stop_all_streams()
         if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
             self.config.touch_activity(save=True)
         for _, view in self.module_entries:
