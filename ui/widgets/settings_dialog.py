@@ -173,7 +173,8 @@ class SettingsDialog(QDialog):
         idx = self.mode_combo.findData(config.ai_mode)
         self.mode_combo.setCurrentIndex(idx if idx >= 0 else 0)
 
-        self.base_url_edit = QLineEdit(config.llm_base_url)
+        self.base_url_edit = QLineEdit(config.llm_base_url or "https://router.gpufree.cn/v1")
+        self.base_url_edit.setPlaceholderText("公司預設：https://router.gpufree.cn/v1")
         self.api_key_edit = QLineEdit(config.llm_api_key)
         self.api_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
 

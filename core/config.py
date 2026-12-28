@@ -70,7 +70,7 @@ INDUSTRY_PROFILES: dict[str, tuple[str, list[str]]] = {
 @dataclass
 class AppConfig:
     ai_mode: str = "auto"  # "auto" | "mock" | "live"
-    llm_base_url: str = "https://api.openai.com/v1"
+    llm_base_url: str = "https://router.gpufree.cn/v1"
     llm_api_key: str = ""
     llm_model_name: str = "qwen3.8-flash"
     llm_vision_model: str = "doubao-seed-2-1-pro-260915"
@@ -227,7 +227,7 @@ class AppConfig:
         ai_mode = "mock" if force_mock else get("AI_MODE", "auto")
         cfg = cls(
             ai_mode=ai_mode,
-            llm_base_url=get("LLM_BASE_URL", "https://api.openai.com/v1"),
+            llm_base_url=get("LLM_BASE_URL", "https://router.gpufree.cn/v1"),
             llm_api_key=get("LLM_API_KEY", ""),
             llm_model_name=get("LLM_MODEL_NAME", "qwen3.8-flash"),
             llm_vision_model=get("LLM_VISION_MODEL", "doubao-seed-2-1-pro-260915"),
