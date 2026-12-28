@@ -409,71 +409,76 @@ class FieldDispatchView(BaseModuleView):
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.table.horizontalHeader().setStretchLastSection(True)
+        for col_i, col_w in enumerate((52, 94, 96, 140, 136, 78, 72)):
+            self.table.setColumnWidth(col_i, col_w)
         self.table.currentCellChanged.connect(lambda r, *_: self._on_row_selected(r))
         self.splitter.addWidget(self.table)
 
-        # Right pane: Clean metadata + review controls + compact bottom-left checkout thumbnail box
+        # Right pane: Structured task info card + compact side-by-side photo tiles + supervisor review
         self.right_pane = QGroupBox("派班詳情與主管驗收")
         r_lay = QVBoxLayout(self.right_pane)
-        r_lay.setSpacing(10)
+        r_lay.setSpacing(12)
+        r_lay.setContentsMargins(12, 14, 12, 12)
 
         self.lbl_meta = QLabel("點選左側任一派班單查看詳情與進行驗收。")
         self.lbl_meta.setWordWrap(True)
+        self.lbl_meta.setStyleSheet(
+            "background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; "
+            "padding: 10px 12px; color: #1E293B; line-height: 1.5;"
+        )
         r_lay.addWidget(self.lbl_meta)
 
-        # Compact check-in preview row
-        in_row = QHBoxLayout()
+        # Compact side-by-side photo thumbnails (no giant empty gap)
+        photo_row = QHBoxLayout()
+        photo_row.setSpacing(12)
+
         in_col = QVBoxLayout()
+        in_col.setSpacing(4)
         self.lbl_in_title = QLabel("到場打卡照")
         self.lbl_in_title.setStyleSheet("font-size: 9pt; font-weight: 700; color: #475569;")
-        self.img_checkin = _ClickableThumb("尚未打卡", w=120, h=86)
+        self.img_checkin = _ClickableThumb("尚未打卡", w=142, h=100)
         self.img_checkin.clicked.connect(lambda: self._open_full_photo(self.img_checkin._photo_paths, "到場打卡照"))
         in_col.addWidget(self.lbl_in_title)
         in_col.addWidget(self.img_checkin)
-        in_row.addLayout(in_col)
-        in_row.addStretch(1)
-        r_lay.addLayout(in_row)
-
-        r_lay.addStretch(1)
-
-        # Bottom-left compact checkout acceptance photo tile + right-side supervisor sign-off controls
-        bottom_row = QHBoxLayout()
-        bottom_row.setSpacing(10)
+        photo_row.addLayout(in_col)
 
         out_col = QVBoxLayout()
         out_col.setSpacing(4)
         self.lbl_out_title = QLabel("完工驗收照")
         self.lbl_out_title.setStyleSheet("font-size: 9pt; font-weight: 700; color: #0F766E;")
-        self.img_checkout = _ClickableThumb("尚未上傳\n完工照", w=116, h=84)
+        self.img_checkout = _ClickableThumb("尚未上傳\n完工照", w=142, h=100)
         self.img_checkout.clicked.connect(lambda: self._open_full_photo(self.img_checkout._photo_paths, "完工驗收照"))
         out_col.addWidget(self.lbl_out_title)
         out_col.addWidget(self.img_checkout)
-        bottom_row.addLayout(out_col, 0)
+        photo_row.addLayout(out_col)
+        photo_row.addStretch(1)
+        r_lay.addLayout(photo_row)
 
-        review_col = QVBoxLayout()
-        review_col.setSpacing(6)
+        lbl_photo_tip = QLabel("點擊縮圖可開啟大圖相簿檢視全部照片")
+        lbl_photo_tip.setStyleSheet("font-size: 8.5pt; color: #64748B;")
+        r_lay.addWidget(lbl_photo_tip)
+
+        # Supervisor sign-off controls directly below photos
         self.note_edit = QLineEdit()
         self.note_edit.setPlaceholderText("輸入主管驗收備註…")
-        review_col.addStretch(1)
-        review_col.addWidget(self.note_edit)
+        r_lay.addWidget(self.note_edit)
 
         rev_btns = QHBoxLayout()
-        rev_btns.setSpacing(6)
+        rev_btns.setSpacing(8)
         btn_ok = QPushButton("主管驗收通過")
         btn_ok.setProperty("teal", True)
         btn_ok.clicked.connect(lambda: self._on_review(True))
         btn_redo = QPushButton("退回重做")
         btn_redo.setProperty("danger", True)
         btn_redo.clicked.connect(lambda: self._on_review(False))
-        rev_btns.addWidget(btn_ok)
-        rev_btns.addWidget(btn_redo)
-        review_col.addLayout(rev_btns)
-        bottom_row.addLayout(review_col, 1)
+        rev_btns.addWidget(btn_ok, 1)
+        rev_btns.addWidget(btn_redo, 1)
+        r_lay.addLayout(rev_btns)
 
-        r_lay.addLayout(bottom_row)
+        r_lay.addStretch(1)
 
         self.splitter.addWidget(self.right_pane)
-        self.splitter.setSizes([760, 355])
+        self.splitter.setSizes([790, 345])
         root.addWidget(self.splitter, 1)
 
         self.on_refresh()
@@ -654,10 +659,7 @@ class FieldDispatchView(BaseModuleView):
             self._clear_detail_pane()
         elif restored_row >= 0:
             cur_t = tasks[restored_row]
-            self.lbl_meta.setText(
-                f"單號 #{cur_t['task_id']}｜{cur_t['site_name']}（{cur_t['assignee_name']}）\n"
-                f"狀態：{cur_t['status']}｜同步：{cur_t.get('sync_state', '本機儲存')}"
-            )
+            self.lbl_meta.setText(self._format_task_meta(cur_t))
             if not self.note_edit.hasFocus():
                 self.note_edit.setText(str(cur_t.get("supervisor_note") or ""))
             self._update_photo_tiles(cur_t)
@@ -674,6 +676,19 @@ class FieldDispatchView(BaseModuleView):
         it = self.table.item(row, 0)
         return it.data(Qt.ItemDataRole.UserRole) if it else None
 
+    @staticmethod
+    def _format_task_meta(t: dict) -> str:
+        in_t = str(t.get("checkin_time") or "-")
+        out_t = str(t.get("checkout_time") or "-")
+        return (
+            f"單號 #{t['task_id']} ｜ {t['site_name']}\n"
+            f"指派員工：{t['assignee_name']} ｜ 狀態：{t['status']}\n"
+            f"作業時段：{t.get('task_date', '')} {t.get('time_slot', '')}\n"
+            f"作業項目：{t.get('service_item', '')}\n"
+            f"打卡時間：到場 {in_t} ／ 完工 {out_t}\n"
+            f"同步來源：{t.get('sync_state', '本機儲存')}"
+        )
+
     def _on_row_selected(self, row: int) -> None:
         if row < 0:
             self._clear_detail_pane()
@@ -682,10 +697,7 @@ class FieldDispatchView(BaseModuleView):
         if not t:
             self._clear_detail_pane()
             return
-        self.lbl_meta.setText(
-            f"單號 #{t['task_id']}｜{t['site_name']}（{t['assignee_name']}）\n"
-            f"狀態：{t['status']}｜同步：{t.get('sync_state', '本機儲存')}"
-        )
+        self.lbl_meta.setText(self._format_task_meta(t))
         self.note_edit.setText(str(t.get("supervisor_note") or ""))
         self._update_photo_tiles(t)
 
