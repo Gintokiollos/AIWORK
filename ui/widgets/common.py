@@ -156,13 +156,23 @@ class _ResponsiveTableFitFilter(QObject):
             self._weights = self._compute_weights(visible_cols)
 
         avail = max(80, vp_w - 2)
-        min_w = min(46, max(28, avail // len(visible_cols)))
+        min_w = min(46, max(12, avail // len(visible_cols)))
         total_wt = sum(self._weights) or float(len(visible_cols))
 
         widths = [max(min_w, int(avail * (wt / total_wt))) for wt in self._weights]
-        diff = avail - sum(widths)
-        if widths:
-            widths[-1] = max(min_w, widths[-1] + diff)
+        # Shrink widest columns if clamping to min_w caused sum(widths) > avail
+        excess = sum(widths) - avail
+        if excess > 0:
+            for idx in sorted(range(len(widths)), key=lambda i: widths[i], reverse=True):
+                can_cut = widths[idx] - min_w
+                if can_cut > 0:
+                    cut = min(can_cut, excess)
+                    widths[idx] -= cut
+                    excess -= cut
+                if excess <= 0:
+                    break
+        elif excess < 0 and widths:
+            widths[-1] += -excess
 
         self._applying = True
         try:

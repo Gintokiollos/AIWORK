@@ -284,6 +284,6 @@ def test_ui_improvements_inspector_persistence_config_sync_and_video_validation(
     win.config.video_api_base_url = "https://example.com/api/v3"
     win.config.video_api_key = "key123"
     win.video_view.on_config_changed()
-    assert "生成影片" in win.video_view.btn_video.text()
+    assert "生成 AI 影片" in win.video_view.btn_video.text()
 
     win.close()

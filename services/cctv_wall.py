@@ -21,6 +21,7 @@ import time
 import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape as xml_escape
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -190,12 +191,13 @@ def build_stream_url(
         u = quote(username.strip(), safe="")
         p = quote(password.strip(), safe="")
         auth = f"{u}:{p}@" if p else f"{u}@"
+    host = f"[{ip}]" if (":" in ip and not ip.startswith("[")) else ip
     proto = protocol.strip().upper()
     if proto == "HTTP":
         rel = path.lstrip("/") if path else "video"
-        return f"http://{auth}{ip}:{port}/{rel}"
+        return f"http://{auth}{host}:{port}/{rel}"
     rel = path.lstrip("/") if path else _RTSP_FALLBACK_PATHS[0]
-    return f"rtsp://{auth}{ip}:{port}/{rel}"
+    return f"rtsp://{auth}{host}:{port}/{rel}"
 
 
 def inject_url_credentials(url: str, username: str = "", password: str = "") -> str:
@@ -265,7 +267,7 @@ def _wsse_security_header(username: str, password: str) -> str:
         'xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" '
         'xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd">'
         "<wsse:UsernameToken>"
-        f"<wsse:Username>{username}</wsse:Username>"
+        f"<wsse:Username>{xml_escape(username)}</wsse:Username>"
         '<wsse:Password Type="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest">'
         f"{digest_b64}</wsse:Password>"
         '<wsse:Nonce EncodingType="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary">'
@@ -333,8 +335,10 @@ def query_onvif_stream_uris(
             if _local_tag(elem.tag) == "Media":
                 for child in elem.iter():
                     if _local_tag(child.tag) == "XAddr" and child.text and child.text.strip():
-                        media_url = child.text.strip()
-                        break
+                        cand_url = child.text.strip()
+                        if cand_url.startswith(("http://", "https://")):
+                            media_url = cand_url
+                            break
                 if media_url:
                     break
     if not media_url:
@@ -381,7 +385,7 @@ def query_onvif_stream_uris(
             "<tt:Stream>RTP-Unicast</tt:Stream>"
             "<tt:Transport><tt:Protocol>RTSP</tt:Protocol></tt:Transport>"
             "</trt:StreamSetup>"
-            f"<trt:ProfileToken>{token}</trt:ProfileToken>"
+            f"<trt:ProfileToken>{xml_escape(token)}</trt:ProfileToken>"
             "</trt:GetStreamUri>"
         )
         uri_root = _soap_post(media_url, body, username, password, timeout=timeout)
