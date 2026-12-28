@@ -64,10 +64,22 @@ class DocOrganizerView(BaseModuleView):
 
         root.addWidget(
             create_step_guide(
-                "操作步驟：1. 拖曳或匯入檔案（支援 Word / Excel / PDF / 文字檔 / 表格）  →  "
-                "2. 點擊藍色「開始拆解並辨識公司」  →  3. 檢查「歸屬公司資料夾」與「建議新檔名」後，點「複製歸檔（不動原檔）」"
+                "操作步驟：1. 拖曳或匯入檔案  →  2. 直接在下方對話框輸入需求（如「把所有報價 PDF 移到 2026報價」或「按公司名稱全部歸類」），AI 會自動調用預設檔案工具整理到指定位置！"
             )
         )
+
+        # ---- AI Conversational File-Tool Command Bar ----
+        nl_bar = QHBoxLayout()
+        nl_bar.setSpacing(8)
+        self.nl_cmd_edit = QLineEdit()
+        self.nl_cmd_edit.setPlaceholderText("💬 輸入歸檔需求（例如：把所有報價 PDF 移到 2026報價、把含皇朝的文件複製到 皇朝專案、按公司歸類）")
+        self.nl_cmd_edit.returnPressed.connect(self._on_run_nl_command)
+        self.btn_nl_run = QPushButton("AI 執行歸檔工具")
+        self.btn_nl_run.setProperty("teal", True)
+        self.btn_nl_run.clicked.connect(self._on_run_nl_command)
+        nl_bar.addWidget(self.nl_cmd_edit, 1)
+        nl_bar.addWidget(self.btn_nl_run, 0)
+        root.addLayout(nl_bar)
 
         # ---- Top Bar 1: Folder Routing Mode & Target Folder (responsive wrap) ----
         top_bar1 = FlowLayout(h_spacing=8, v_spacing=6)
@@ -472,4 +484,54 @@ class DocOrganizerView(BaseModuleView):
             f"歸檔目錄：{res['archive_root']}\n"
             f"Excel 清單：{res['xlsx_path']}",
             primary_file=res["xlsx_path"],
+        )
+
+    def _on_run_nl_command(self) -> None:
+        cmd = self.nl_cmd_edit.text().strip()
+        if not cmd:
+            show_friendly_error(self, "尚未輸入需求", "請在對話框輸入您想如何整理或移動這些文件。")
+            return
+        files = self.file_list.get_file_paths()
+        if not files and not any(k in cmd for k in ("建立資料夾", "新增資料夾")):
+            show_friendly_error(self, "尚未放入檔案", "請先將要整理的文件拖曳到左側清單，或點「匯入檔案…」。")
+            return
+        target_root = Path(self.archive_root_edit.text().strip() or str(get_archives_dir()))
+        self.btn_nl_run.setEnabled(False)
+        self.btn_nl_run.setText("AI 整理中…")
+
+        def _done(res: object) -> None:
+            self.btn_nl_run.setEnabled(True)
+            self.btn_nl_run.setText("AI 執行歸檔工具")
+            if isinstance(res, dict):
+                self.status_message.emit(str(res.get("message") or "已完成"))
+                if res.get("ok"):
+                    self.nl_cmd_edit.clear()
+                    remaining = [p for p in self.file_list.get_file_paths() if Path(p).exists()]
+                    self.file_list.clear()
+                    if remaining:
+                        self.file_list.add_files(remaining)
+                    lines = [f"• {a['note']}" for a in res.get("actions", [])[:15]]
+                    detail = "\n".join(lines) if lines else str(res.get("message"))
+                    QMessageBox.information(
+                        self,
+                        "AI 歸檔工具執行完成",
+                        f"{res.get('message')}\n\n目標位置：{res.get('archive_root')}\n{detail}",
+                    )
+                else:
+                    show_friendly_error(self, "未搬移任何檔案", str(res.get("message") or ""))
+
+        def _err(msg: str) -> None:
+            self.btn_nl_run.setEnabled(True)
+            self.btn_nl_run.setText("AI 執行歸檔工具")
+            show_friendly_error(self, "AI 歸檔執行失敗", msg)
+
+        self.run_in_background(
+            self.service.execute_nl_organize_command,
+            cmd,
+            files,
+            target_root,
+            list(self.items),
+            pass_callbacks=False,
+            on_success=_done,
+            on_error=_err,
         )

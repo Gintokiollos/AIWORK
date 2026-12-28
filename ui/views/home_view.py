@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.db import WorkbenchDB
+from services.workspace_memory import WorkspaceMemoryService
 from ui.icons import make_icon
 from ui.views.base_view import BaseModuleView
 
@@ -32,6 +34,15 @@ ALL_QUICK_CARDS = [
         "外勤派班與照片打卡",
         "建立外勤派班、員工手機掃碼拍照打卡與主管驗收。",
         "開啟派班打卡",
+    ),
+    (
+        "inventory",
+        11,
+        "folder",
+        "清潔物資",
+        "物資清點與對話入庫",
+        "用白話輸入進貨／領用／盤點，自動入庫並即時同步 CSV。",
+        "開啟物資清點",
     ),
     (
         "cctv",
@@ -104,9 +115,15 @@ class HomeView(BaseModuleView):
 
     navigate_to = Signal(int)  # module stack index
 
-    def __init__(self, db: Optional[WorkbenchDB] = None, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        db: Optional[WorkbenchDB] = None,
+        memory_service: Optional[WorkspaceMemoryService] = None,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self.db = db
+        self.memory_service = memory_service
         self._last_count_summary = "企業 AI 辦公工作台"
         self._enabled_keys: set[str] = {c[0] for c in ALL_QUICK_CARDS}
 
@@ -173,6 +190,48 @@ class HomeView(BaseModuleView):
             self._kpi_vals[key] = l_val
             kpi_row.addWidget(tile, 1)
         root.addLayout(kpi_row)
+
+        # ---- Cross-Module Self-Learning AI Brain Card ----
+        mem_card = QFrame()
+        mem_card.setObjectName("FeatureCard")
+        m_lay = QVBoxLayout(mem_card)
+        m_lay.setContentsMargins(16, 12, 16, 12)
+        m_lay.setSpacing(8)
+
+        m_hdr = QHBoxLayout()
+        m_title = QLabel("🧠 全系統數據自動學習與 AI 管家（跨所有模組）")
+        m_title.setStyleSheet("font-size: 11pt; font-weight: 800;")
+        self.lbl_mem_status = QLabel("自動消化本機全站數據中…")
+        self.lbl_mem_status.setStyleSheet("color: #64748B; font-size: 9pt;")
+        btn_relearn = QPushButton("立即重新學習")
+        btn_relearn.setProperty("ghost", True)
+        btn_relearn.clicked.connect(self._on_relearn_memory)
+        m_hdr.addWidget(m_title)
+        m_hdr.addStretch()
+        m_hdr.addWidget(btn_relearn)
+        m_lay.addLayout(m_hdr)
+        m_lay.addWidget(self.lbl_mem_status)
+
+        ask_row = QHBoxLayout()
+        ask_row.setSpacing(8)
+        self.mem_ask_edit = QLineEdit()
+        self.mem_ask_edit.setPlaceholderText("💬 問任何關於系統內數據的問題（如：哪些清潔物資庫存偏低？總結目前所有待辦與資產）")
+        self.mem_ask_edit.returnPressed.connect(self._on_ask_workspace)
+        self.btn_mem_ask = QPushButton("問 AI 管家")
+        self.btn_mem_ask.setProperty("teal", True)
+        self.btn_mem_ask.clicked.connect(self._on_ask_workspace)
+        ask_row.addWidget(self.mem_ask_edit, 1)
+        ask_row.addWidget(self.btn_mem_ask, 0)
+        m_lay.addLayout(ask_row)
+
+        self.lbl_mem_answer = QLabel("")
+        self.lbl_mem_answer.setWordWrap(True)
+        self.lbl_mem_answer.setStyleSheet(
+            "background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 8px 10px; color: #1E293B;"
+        )
+        self.lbl_mem_answer.setVisible(False)
+        m_lay.addWidget(self.lbl_mem_answer)
+        root.addWidget(mem_card)
 
         # ---- Quick Launch 2x2 Grid (Dynamically filtered by Industry Profile) ----
         sec_hdr = QLabel("常用作業快速入口（依目前行業模版顯示）")
@@ -269,8 +328,55 @@ class HomeView(BaseModuleView):
                 self.lbl_today_alert.setText(
                     "今日待辦：目前無緊急證照到期或待審請假，可由下方快速入口或左側切換行業模版。"
                 )
+            if self.memory_service is not None:
+                snap = self.memory_service.learn_from_workspace()
+                c = snap["counts"]
+                self.lbl_mem_status.setText(
+                    f"已自動學習全站數據（{snap['learned_at']}）：物資 {c['inventory']} 項（偏低 {c['low_stock']}）· "
+                    f"派班 {c['dispatches']} 筆 · 員工 {c['employees']} 人 · 報價 {c['quotes']} 份 · "
+                    f"鏡頭 {c['cameras']} 支 · 知識庫 {c['kb_docs']} 份"
+                )
         except Exception:
             pass
+
+    def _on_relearn_memory(self) -> None:
+        if self.memory_service is None:
+            return
+        snap = self.memory_service.learn_from_workspace()
+        self.on_refresh()
+        self.lbl_mem_answer.setText(
+            f"已完成全系統數據重新學習（{snap['learned_at']}）：\n"
+            + "\n".join(f"• {m['category']}：{m['summary']}" for m in snap["memories"])
+        )
+        self.lbl_mem_answer.setVisible(True)
+        self.status_message.emit("系統已完成全站數據自我學習。")
+
+    def _on_ask_workspace(self) -> None:
+        if self.memory_service is None:
+            return
+        q = self.mem_ask_edit.text().strip() or "請總結目前系統內所有數據與待處理事項"
+        self.btn_mem_ask.setEnabled(False)
+        self.btn_mem_ask.setText("分析中…")
+
+        def _done(ans: object) -> None:
+            self.btn_mem_ask.setEnabled(True)
+            self.btn_mem_ask.setText("問 AI 管家")
+            self.lbl_mem_answer.setText(str(ans or ""))
+            self.lbl_mem_answer.setVisible(True)
+
+        def _err(msg: str) -> None:
+            self.btn_mem_ask.setEnabled(True)
+            self.btn_mem_ask.setText("問 AI 管家")
+            self.lbl_mem_answer.setText(f"查詢失敗：{msg}")
+            self.lbl_mem_answer.setVisible(True)
+
+        self.run_in_background(
+            self.memory_service.ask_workspace,
+            q,
+            pass_callbacks=False,
+            on_success=_done,
+            on_error=_err,
+        )
 
     def on_load_sample_data(self) -> None:
         QMessageBox.information(

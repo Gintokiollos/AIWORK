@@ -462,3 +462,208 @@ class DocOrganizerService:
             "csv_path": str(csv_path.resolve()),
             "xlsx_path": str(xlsx_path.resolve()),
         }
+
+    # ------------------------------------------------------------------
+    # Conversational AI File-Organizer using Preset Sandboxed Tools
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _safe_target_subdir(target_root: Path, subfolder: str) -> Path:
+        root = target_root.resolve()
+        parts = [_sanitize_folder_name(p, "") for p in re.split(r"[/\\]+", str(subfolder or "").strip()) if p.strip() and p.strip() not in (".", "..")]
+        parts = [p for p in parts if p]
+        dest = root.joinpath(*parts) if parts else root
+        dest_res = dest.resolve()
+        if dest_res != root and root not in dest_res.parents:
+            raise ValueError("目標資料夾超出允許範圍")
+        dest_res.mkdir(parents=True, exist_ok=True)
+        return dest_res
+
+    @staticmethod
+    def _unique_dest_file(dest_dir: Path, filename: str) -> Path:
+        candidate = dest_dir / filename
+        if not candidate.exists():
+            return candidate
+        stem = candidate.stem
+        ext = candidate.suffix
+        idx = 2
+        while (dest_dir / f"{stem}_{idx}{ext}").exists():
+            idx += 1
+        return dest_dir / f"{stem}_{idx}{ext}"
+
+    def _plan_nl_file_tools(
+        self,
+        command: str,
+        file_paths: List[Path],
+        items_by_path: Dict[str, DocOrganizeItem],
+    ) -> List[Dict[str, Any]]:
+        cmd = str(command or "").strip()
+        if not cmd:
+            return []
+
+        if self.llm.is_live:
+            files_brief = [
+                {
+                    "name": p.name,
+                    "ext": p.suffix.lower(),
+                    "company": items_by_path[str(p.resolve())].company_name if str(p.resolve()) in items_by_path else "",
+                    "category": items_by_path[str(p.resolve())].category if str(p.resolve()) in items_by_path else "",
+                }
+                for p in file_paths[:50]
+            ]
+            sys_prompt = (
+                "你是檔案歸檔工具調度器。你只能從以下預設工具中挑選並回傳 JSON 陣列：\n"
+                "1. move_files: args={\"keyword\": \"\", \"extension\": \"\", \"target_subfolder\": \"目標資料夾\"}\n"
+                "2. copy_files: args={\"keyword\": \"\", \"extension\": \"\", \"target_subfolder\": \"目標資料夾\"}\n"
+                "3. group_by_company: args={}\n"
+                "4. group_by_category: args={}\n"
+                "5. create_folder: args={\"target_subfolder\": \"資料夾名\"}\n"
+                "注意：extension 填如 '.pdf' 或空字串；keyword 填檔名／公司／類型關鍵字或空字串。"
+                "只回傳純 JSON 陣列 [{\"tool\": ..., \"args\": {...}}]，不可輸出多餘文字。"
+            )
+            usr_prompt = f"目前待處理檔案：{json.dumps(files_brief, ensure_ascii=False)}\n使用者需求：{cmd}"
+            try:
+                raw = self.llm.chat(sys_prompt, usr_prompt, temperature=0.1)
+                m = re.search(r"\[[\s\S]*\]", raw)
+                if m:
+                    arr = json.loads(m.group(0))
+                    if isinstance(arr, list) and arr:
+                        return [x for x in arr if isinstance(x, dict) and x.get("tool")]
+            except Exception:
+                pass
+
+        # Deterministic Chinese NL fallback
+        if any(k in cmd for k in ("按公司", "依公司", "分給各公司", "公司歸類")):
+            return [{"tool": "group_by_company", "args": {}}]
+        if any(k in cmd for k in ("按類型", "依類型", "依分類", "按分類")):
+            return [{"tool": "group_by_category", "args": {}}]
+
+        tool_name = "copy_files" if any(k in cmd for k in ("複製", "備份", "拷貝")) else "move_files"
+        ext = ""
+        for e in (".pdf", ".docx", ".doc", ".xlsx", ".xls", ".csv", ".txt", ".pptx"):
+            if e in cmd.lower() or e.lstrip(".") in cmd.lower():
+                ext = e
+                break
+
+        target = "AI歸檔結果"
+        m_dest = re.search(r"(?:移到|調到|搬到|放到|複製到|存到|歸檔到|轉移到)\s*[「『\"']?([^\s，,。；;「」『』\"']+)[」』\"']?", cmd)
+        if m_dest:
+            target = m_dest.group(1).strip()
+
+        keyword = ""
+        m_kw = re.search(r"(?:把|將)(?:所有|全部)?(?:含有?|包含|跟|關於)?\s*([^\s，,。；;]+?)\s*(?:有關)?(?:的)?(?:檔案|文件|單|資料|pdf|word|excel|docx|doc|xlsx)?(?:移到|調到|搬到|放到|複製到|存到|歸檔到|轉移到)", cmd, re.I)
+        if m_kw:
+            cand_kw = m_kw.group(1).strip()
+            for noise in ("所有", "全部", "PDF", "pdf", "Word", "word", "Excel", "excel", "DOC", "doc", "DOCX", "docx", "這些", "檔案", "文件"):
+                if cand_kw == noise:
+                    cand_kw = ""
+                    break
+            keyword = cand_kw
+
+        if any(k in cmd for k in ("建立資料夾", "新增資料夾", "建資料夾")) and not file_paths:
+            return [{"tool": "create_folder", "args": {"target_subfolder": target}}]
+        return [{"tool": tool_name, "args": {"keyword": keyword, "extension": ext, "target_subfolder": target}}]
+
+    def execute_nl_organize_command(
+        self,
+        command: str,
+        file_paths: List[Path | str],
+        target_root: Path | str,
+        analyzed_items: Optional[List[DocOrganizeItem]] = None,
+    ) -> Dict[str, Any]:
+        """Interpret natural-language file request and invoke preset sandboxed file tools."""
+        root = Path(target_root)
+        root.mkdir(parents=True, exist_ok=True)
+        paths = [Path(p) for p in file_paths if Path(p).exists() and Path(p).is_file()]
+        items_by_path: Dict[str, DocOrganizeItem] = {
+            str(Path(it.source_path).resolve()): it for it in (analyzed_items or [])
+        }
+
+        plan = self._plan_nl_file_tools(command, paths, items_by_path)
+        if not plan:
+            return {"ok": False, "message": "請輸入您想怎麼整理這些文件，例如：「把所有報價單移到 2026報價」。", "actions": []}
+
+        actions: List[Dict[str, str]] = []
+        used_tools: List[str] = []
+
+        for step in plan:
+            tool = str(step.get("tool") or "").strip()
+            args = step.get("args") if isinstance(step.get("args"), dict) else {}
+            used_tools.append(tool)
+
+            if tool == "create_folder":
+                sub = str(args.get("target_subfolder") or "新建資料夾")
+                dest_dir = self._safe_target_subdir(root, sub)
+                actions.append({"tool": tool, "source": "", "dest": str(dest_dir), "note": f"建立資料夾 {dest_dir.name}"})
+                continue
+
+            if tool in ("group_by_company", "group_by_category"):
+                cur_items = analyzed_items if analyzed_items else self.analyze_batch(paths)
+                mode = "by_company" if tool == "group_by_company" else "by_category"
+                res = self.archive_items(cur_items, root, folder_mode=mode)
+                actions.append({
+                    "tool": tool,
+                    "source": f"{len(cur_items)} 份檔案",
+                    "dest": res["archive_root"],
+                    "note": f"自動歸類完成 {res['archived_count']} 份",
+                })
+                continue
+
+            if tool in ("move_files", "copy_files"):
+                kw = str(args.get("keyword") or "").strip().lower()
+                ext = str(args.get("extension") or "").strip().lower()
+                if ext and not ext.startswith("."):
+                    ext = "." + ext
+                sub = str(args.get("target_subfolder") or "AI歸檔結果").strip()
+                dest_dir = self._safe_target_subdir(root, sub)
+
+                matched: List[Path] = []
+                for p in list(paths):
+                    if not p.exists():
+                        continue
+                    it = items_by_path.get(str(p.resolve()))
+                    hay = " ".join([
+                        p.name,
+                        it.company_name if it else "",
+                        it.category if it else "",
+                        " ".join(it.tags) if it else "",
+                    ]).lower()
+                    if ext and p.suffix.lower() != ext:
+                        continue
+                    if kw and kw not in hay:
+                        continue
+                    matched.append(p)
+
+                for src in matched:
+                    dst = self._unique_dest_file(dest_dir, src.name)
+                    if tool == "move_files":
+                        shutil.move(str(src), str(dst))
+                        paths.remove(src)
+                    else:
+                        shutil.copy2(str(src), str(dst))
+                    actions.append({
+                        "tool": tool,
+                        "source": str(src),
+                        "dest": str(dst),
+                        "note": f"{'移至' if tool == 'move_files' else '複製至'} {sub}/{dst.name}",
+                    })
+
+        if self.db and actions:
+            self.db.log_task(
+                module="文檔整理",
+                title=f"AI 對話歸檔：{command[:30]}",
+                status="完成",
+                summary=f"呼叫工具 {', '.join(used_tools)}，處理 {len(actions)} 項",
+                output_path=str(root.resolve()),
+            )
+        msg = (
+            f"已透過預設工具（{', '.join(used_tools)}）完成 {len(actions)} 項檔案整理。"
+            if actions
+            else "沒有符合條件的檔案被移動，請確認已拖入檔案或放寬關鍵字。"
+        )
+        return {
+            "ok": bool(actions),
+            "message": msg,
+            "tools": used_tools,
+            "actions": actions,
+            "archive_root": str(root.resolve()),
+        }

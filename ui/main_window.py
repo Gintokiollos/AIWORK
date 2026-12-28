@@ -46,10 +46,12 @@ from services.doc_organizer import DocOrganizerService
 from services.field_dispatch import FieldDispatchService
 from services.hr_service import HRService
 from services.image_finder import ImageFinderService
+from services.inventory_service import InventoryService
 from services.keyword_report import KeywordReportService
 from services.knowledge_base import KnowledgeBaseService
 from services.quote_generator import QuoteGeneratorService
 from services.video_studio import VideoStudioService
+from services.workspace_memory import WorkspaceMemoryService
 from ui.icons import make_icon
 from ui.theme import DEFAULT_FONT_PT, FONT_STEPS_PT, apply_app_theme
 from ui.views.base_view import BaseModuleView, wait_for_retired_workers
@@ -59,6 +61,7 @@ from ui.views.field_dispatch_view import FieldDispatchView
 from ui.views.home_view import HomeView
 from ui.views.hr_view import HRView
 from ui.views.image_finder_view import ImageFinderView
+from ui.views.inventory_view import InventoryView
 from ui.views.keyword_report_view import KeywordReportView
 from ui.views.knowledge_base_view import KnowledgeBaseView
 from ui.views.quote_generator_view import QuoteGeneratorView
@@ -130,8 +133,10 @@ class MainWindow(QMainWindow):
         self.hr_service = HRService(self.db, self.llm, self.config)
         self.dispatch_service = FieldDispatchService(self.db, self.config)
         self.cctv_service = CCTVWallService(self.db, self.config)
+        self.inventory_service = InventoryService(self.db, self.llm)
+        self.memory_service = WorkspaceMemoryService(self.db, self.llm, self.config)
 
-        self.home_view = HomeView(db=self.db)
+        self.home_view = HomeView(db=self.db, memory_service=self.memory_service)
         self.doc_view = DocOrganizerView(self.doc_service)
         self.kb_view = KnowledgeBaseView(self.kb_service)
         self.report_view = KeywordReportView(
@@ -144,58 +149,62 @@ class MainWindow(QMainWindow):
         self.hr_view = HRView(self.hr_service)
         self.dispatch_view = FieldDispatchView(self.dispatch_service)
         self.cctv_view = CCTVWallView(self.cctv_service)
+        self.inventory_view = InventoryView(self.inventory_service)
 
-        # Ordered stack entries (indexed 0..10; keep 0..7 unchanged for backward compatibility)
+        # Ordered stack entries (indexed 0..11; keep 0..7 unchanged for backward compatibility)
         self.module_entries: list[tuple[str, BaseModuleView]] = [
-            ("工作台總覽", self.home_view),      # 0
-            ("報價方案", self.quote_view),       # 1
-            ("標書情報", self.report_view),      # 2
-            ("腳本剪輯", self.video_view),       # 3
-            ("工程巡查", self.image_view),       # 4
-            ("文檔歸檔", self.doc_view),         # 5
-            ("企業知識庫", self.kb_view),        # 6
-            ("工作紀錄", self.task_log_view),    # 7
-            ("人力資源", self.hr_view),          # 8
-            ("外勤派班打卡", self.dispatch_view), # 9
-            ("監控電視牆", self.cctv_view),      # 10
+            ("工作台總覽", self.home_view),       # 0
+            ("報價方案", self.quote_view),        # 1
+            ("標書情報", self.report_view),       # 2
+            ("腳本剪輯", self.video_view),        # 3
+            ("工程巡查", self.image_view),        # 4
+            ("文檔歸檔", self.doc_view),          # 5
+            ("企業知識庫", self.kb_view),         # 6
+            ("工作紀錄", self.task_log_view),     # 7
+            ("人力資源", self.hr_view),           # 8
+            ("外勤派班打卡", self.dispatch_view),  # 9
+            ("監控電視牆", self.cctv_view),       # 10
+            ("物資清點庫存", self.inventory_view), # 11
         ]
         self._module_keys: list[str] = [
-            "home", "quote", "report", "video", "image", "doc", "kb", "log", "hr", "dispatch", "cctv",
+            "home", "quote", "report", "video", "image", "doc", "kb", "log", "hr", "dispatch", "cctv", "inventory",
         ]
         self._module_headers: list[tuple[str, str]] = [
-            ("工作台總覽", "今日待辦提醒與常用作業快速入口"),
+            ("工作台總覽", "今日待辦提醒、全站數據自動學習與常用作業入口"),
             ("自動報價方案", "精準計價、原版 Word 報價單、專案套組"),
             ("行業標書情報雷達", "監控澳門 5 大官方招標網與新聞，每日自動產出簡報"),
             ("AI 腳本短片剪輯", "分鏡腳本規劃與 FFmpeg 精彩片段一鍵成片"),
             ("物業巡查／工程圖分析", "現場照片、PDF 工程圖與 CAD (.dxf) 審圖整改報告"),
-            ("文檔拆解歸檔", "批次讀取 Word / Excel / PDF，自動依公司歸檔"),
+            ("文檔拆解與 AI 對話歸檔", "用對話框輸入需求，AI 調用預設檔案工具自動整理歸檔"),
             ("企業知識庫", "讀入公司文件並依原文出處精準問答"),
             ("歷史工作紀錄", "追蹤所有成品歷程，雙擊直接開啟"),
             ("人力資源管理", "員工名冊、職安卡／藍卡到期預警、請假審批、薪資精算與 AI 招聘"),
             ("外勤派班與照片打卡", "清潔／外勤排班、員工手機掃碼拍照打卡與主管驗收"),
             ("本地網路監控電視牆", "自動搜尋區網內所有監控鏡頭，並依螢幕數量自動全屏或 1分2／1分4／1分9 分配"),
+            ("清潔物資清點與庫存", "用對話框輸入進貨／領用／盤點，自動入庫並即時同步 CSV"),
         ]
         self._sidebar_icon_names = [
-            "home", "quote", "radar", "video", "blueprint", "folder", "book", "history", "users", "map_pin", "video",
+            "home", "quote", "radar", "video", "blueprint", "folder", "book", "history", "users", "map_pin", "video", "folder",
         ]
         self._sidebar_tooltips = [
-            "總覽首頁：今日提醒與快速入口",
+            "總覽首頁：今日提醒、全站數據自我學習與快速入口",
             "報價方案：精準計價、原版 Word 報價單、客戶 AI 方案書",
             "標書情報：澳門官方標書、日報、行業視頻監控推送",
             "腳本剪輯：分鏡規劃、FFmpeg 精彩片段一鍵成片",
             "工程巡查：現場照片、PDF、CAD(.dxf) 巡查審圖及圖文報告",
-            "文檔歸檔：拆看 Word / Excel / PDF / .doc 並依公司分資料夾",
+            "文檔歸檔：用對話框下指令讓 AI 調用工具自動歸檔整理文件",
             "企業知識庫：讀入公司文件並以白話提問附原文出處",
             "工作紀錄：查看歷史輸出並雙擊開啟檔案",
             "人力資源：員工名冊、職安卡／藍卡到期預警、請假審批、薪資試算與 AI 履歷篩選",
             "外勤派班打卡：清潔／外勤排班、員工手機拍照打卡與主管驗收",
             "監控電視牆：自動搜尋同網段監控鏡頭並自動分配到所有螢幕（1分1 / 1分2 / 1分4 / 1分9）",
+            "物資清點庫存：用對話框入庫／領用／盤點清潔物資並即時產生 CSV",
         ]
         # Grouped sidebar structure: (section_label_or_None, list of stack_indices or "settings")
         self._sidebar_groups: list[tuple[str | None, list[int | str]]] = [
             (None, [0]),
             ("客戶商機", [1, 2, 3]),
-            ("現場與外勤", [9, 10, 4]),
+            ("現場與外勤", [9, 11, 10, 4]),
             ("行政與人事", [8, 5, 6]),
             ("系統", [7, "settings"]),
         ]
