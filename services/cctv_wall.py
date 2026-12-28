@@ -8,29 +8,31 @@ fewer screens -> automatic 1分2 / 1分4 / 1分6 / 1分9 / 1分16 splits).
 from __future__ import annotations
 
 import ipaddress
+import math
 import re
 import shutil
 import socket
 import subprocess
 import sys
-import threading
 import time
 import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit, urlunsplit
 
+from core.config import AppConfig
 from core.db import WorkbenchDB
 
 _WS_DISCOVERY_MULTICAST = ("239.255.255.250", 3702)
-_PROBE_PORTS: Tuple[Tuple[int, str], ...] = (
-    (554, "RTSP"),
-    (8554, "RTSP"),
-    (8080, "HTTP"),
-    (8081, "HTTP"),
+_RTSP_PORTS: Tuple[int, ...] = (554, 8554)
+_HTTP_CAM_PORTS: Tuple[int, ...] = (8080, 8081)
+_RTSP_FALLBACK_PATHS: Tuple[str, ...] = (
+    "Streaming/Channels/102",              # Hikvision sub-stream
+    "cam/realmonitor?channel=1&subtype=1", # Dahua sub-stream
+    "stream2",                             # TP-Link Tapo / VIGI
+    "live/ch00_0",                         # Generic ONVIF / Uniview
 )
 
 DEMO_CAMERA_PRESETS: List[Tuple[str, str, str]] = [
@@ -71,7 +73,11 @@ def compute_split_grid(cam_count: int) -> Tuple[int, int, str]:
         return 2, 3, "1分6"
     if n <= 9:
         return 3, 3, "1分9"
-    return 4, 4, "1分16"
+    if n <= 16:
+        return 4, 4, "1分16"
+    cols = math.ceil(math.sqrt(n))
+    rows = math.ceil(n / cols)
+    return rows, cols, f"1分{rows * cols}"
 
 
 def compute_screen_allocation(
@@ -170,8 +176,60 @@ def build_stream_url(
     if proto == "HTTP":
         rel = path.lstrip("/") if path else "video"
         return f"http://{auth}{ip}:{port}/{rel}"
-    rel = path.lstrip("/") if path else "Streaming/Channels/102"
+    rel = path.lstrip("/") if path else _RTSP_FALLBACK_PATHS[0]
     return f"rtsp://{auth}{ip}:{port}/{rel}"
+
+
+def inject_url_credentials(url: str, username: str = "", password: str = "") -> str:
+    """Inject runtime username/password into a credential-free rtsp/http URL."""
+    s = str(url or "").strip()
+    if not username.strip() or not s.startswith(("rtsp://", "http://", "https://")):
+        return s
+    parts = urlsplit(s)
+    if parts.username:
+        return s
+    u = quote(username.strip(), safe="")
+    p = quote(password.strip(), safe="")
+    auth = f"{u}:{p}@" if p else f"{u}@"
+    raw_host = parts.hostname or ""
+    host = f"[{raw_host}]" if ":" in raw_host else raw_host
+    netloc = f"{auth}{host}:{parts.port}" if parts.port else f"{auth}{host}"
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
+
+def build_candidate_rtsp_urls(cam: Dict[str, Any]) -> List[str]:
+    """Return ordered list of RTSP URLs to try (configured URL first, then Hikvision/Dahua/TP-Link fallbacks)."""
+    raw_url = str(cam.get("stream_url") or "").strip()
+    user = str(cam.get("username") or "").strip()
+    pwd = str(cam.get("password") or "").strip()
+    primary = inject_url_credentials(raw_url, user, pwd)
+    urls = [primary] if primary else []
+
+    parts = urlsplit(raw_url)
+    host = parts.hostname or str(cam.get("ip_address") or "").strip()
+    port = parts.port or int(cam.get("port") or 554)
+    if host and raw_url.startswith("rtsp://"):
+        for rel in _RTSP_FALLBACK_PATHS:
+            cand = build_stream_url(host, port, "RTSP", user, pwd, path=rel)
+            if cand not in urls:
+                urls.append(cand)
+    return urls
+
+
+def probe_rtsp_handshake(ip: str, port: int, timeout: float = 0.35) -> bool:
+    """Verify the remote TCP port actually speaks RTSP (filters out non-camera services)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        s.connect((ip, port))
+        req = f"OPTIONS rtsp://{ip}:{port}/ RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: AIWORK\r\n\r\n".encode("ascii")
+        s.sendall(req)
+        banner = s.recv(64)
+        return banner.startswith(b"RTSP/")
+    except OSError:
+        return False
+    finally:
+        s.close()
 
 
 def discover_onvif_devices(timeout: float = 1.5) -> Dict[str, str]:
@@ -234,8 +292,9 @@ def _probe_tcp_port(ip: str, port: int, timeout: float = 0.25) -> bool:
 class CCTVWallService:
     """Manages LAN camera discovery, SQLite persistence, demo cameras, and layout allocation."""
 
-    def __init__(self, db: WorkbenchDB) -> None:
+    def __init__(self, db: WorkbenchDB, config: Optional[AppConfig] = None) -> None:
         self.db = db
+        self.config = config
 
     def list_cameras(self) -> List[Dict[str, Any]]:
         return self.db.list_cctv_cameras(enabled_only=False)
@@ -272,7 +331,10 @@ class CCTVWallService:
         progress_cb: Optional[Callable[[int, int, str], None]] = None,
         cancel_check: Optional[Callable[[], bool]] = None,
     ) -> List[Dict[str, Any]]:
-        """Auto-discover reachable ONVIF & RTSP/HTTP IP cameras on the local network."""
+        """Auto-discover reachable ONVIF & verified RTSP/HTTP IP cameras on the local network."""
+        eff_user = username.strip() or (self.config.cctv_default_user.strip() if self.config else "")
+        eff_pass = password.strip() or (self.config.cctv_default_password.strip() if self.config else "")
+
         if progress_cb:
             progress_cb(5, 100, "正在透過 ONVIF 搜尋同網段監控鏡頭…")
 
@@ -285,9 +347,9 @@ class CCTVWallService:
                 "name": f"{model} ({ip.split('.')[-1]})",
                 "ip_address": ip,
                 "port": port,
-                "stream_url": build_stream_url(ip, port, "RTSP", username, password),
-                "username": username,
-                "password": password,
+                "stream_url": build_stream_url(ip, port, "RTSP"),
+                "username": eff_user,
+                "password": eff_pass,
                 "location": "區域網路自動發現",
                 "protocol": "ONVIF/RTSP",
                 "enabled": True,
@@ -317,19 +379,37 @@ class CCTVWallService:
             def _scan_one(ip_str: str) -> Optional[Dict[str, Any]]:
                 if cancel_check and cancel_check():
                     return None
-                for port, proto in _PROBE_PORTS:
-                    if _probe_tcp_port(ip_str, port, timeout=0.22):
+                for port in _RTSP_PORTS:
+                    if probe_rtsp_handshake(ip_str, port, timeout=0.25):
                         return {
                             "name": f"監控鏡頭 {ip_str.split('.')[-1]}",
                             "ip_address": ip_str,
                             "port": port,
-                            "stream_url": build_stream_url(ip_str, port, proto, username, password),
-                            "username": username,
-                            "password": password,
+                            "stream_url": build_stream_url(ip_str, port, "RTSP"),
+                            "username": eff_user,
+                            "password": eff_pass,
                             "location": "區域網路自動發現",
-                            "protocol": proto,
+                            "protocol": "RTSP",
                             "enabled": True,
                         }
+                for port in _HTTP_CAM_PORTS:
+                    if _probe_tcp_port(ip_str, port, timeout=0.2):
+                        cand_url = build_stream_url(ip_str, port, "HTTP", eff_user, eff_pass)
+                        try:
+                            if grab_single_http_jpeg(cand_url, timeout=1.0):
+                                return {
+                                    "name": f"網路鏡頭 {ip_str.split('.')[-1]}",
+                                    "ip_address": ip_str,
+                                    "port": port,
+                                    "stream_url": build_stream_url(ip_str, port, "HTTP"),
+                                    "username": eff_user,
+                                    "password": eff_pass,
+                                    "location": "區域網路自動發現",
+                                    "protocol": "HTTP",
+                                    "enabled": True,
+                                }
+                        except Exception:
+                            pass
                 return None
 
             done = 0
@@ -393,6 +473,8 @@ def start_rtsp_mjpeg_process(url: str) -> Optional[subprocess.Popen]:
         "error",
         "-rtsp_transport",
         "tcp",
+        "-rw_timeout",
+        "3000000",
         "-i",
         url,
         "-vf",

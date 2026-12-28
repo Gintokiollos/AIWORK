@@ -129,7 +129,7 @@ class MainWindow(QMainWindow):
         self.video_service = VideoStudioService(self.llm, self.video_adapter, self.db)
         self.hr_service = HRService(self.db, self.llm, self.config)
         self.dispatch_service = FieldDispatchService(self.db, self.config)
-        self.cctv_service = CCTVWallService(self.db)
+        self.cctv_service = CCTVWallService(self.db, self.config)
 
         self.home_view = HomeView(db=self.db)
         self.doc_view = DocOrganizerView(self.doc_service)

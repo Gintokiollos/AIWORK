@@ -36,10 +36,12 @@ from PySide6.QtWidgets import (
 from services.cctv_wall import (
     CCTVWallService,
     ScreenAllocation,
+    build_candidate_rtsp_urls,
     build_stream_url,
     compute_screen_allocation,
     compute_split_grid,
     grab_single_http_jpeg,
+    inject_url_credentials,
     start_rtsp_mjpeg_process,
     summarize_allocation,
 )
@@ -51,6 +53,29 @@ from ui.widgets.common import (
     show_friendly_error,
 )
 from ui.workers import TaskWorker
+
+# Hold references to any still-exiting camera threads so Qt never aborts on QThread GC
+_RETIRED_CCTV_THREADS: List["_CameraStreamThread"] = []
+
+
+def _retire_camera_threads(threads: List["_CameraStreamThread"], total_budget_sec: float = 0.8) -> None:
+    """Stop camera threads in parallel with a bounded wait budget; detach any slow stragglers safely."""
+    for th in threads:
+        th.stop_stream()
+    deadline = time.monotonic() + total_budget_sec
+    for th in threads:
+        rem_ms = max(0, int((deadline - time.monotonic()) * 1000))
+        if rem_ms > 0:
+            th.wait(rem_ms)
+        if th.isRunning():
+            th.setParent(None)
+            _RETIRED_CCTV_THREADS.append(th)
+            th.finished.connect(
+                lambda t=th: _RETIRED_CCTV_THREADS.remove(t) if t in _RETIRED_CCTV_THREADS else None
+            )
+            if not th.isRunning() and th in _RETIRED_CCTV_THREADS:
+                _RETIRED_CCTV_THREADS.remove(th)
+    threads.clear()
 
 
 def _render_demo_frame(name: str, location: str, ip: str, tick: int) -> QImage:
@@ -142,10 +167,13 @@ class _CameraStreamThread(QThread):
             return
 
         if url.startswith(("http://", "https://")):
+            eff_url = inject_url_credentials(
+                url, str(self.cam.get("username") or ""), str(self.cam.get("password") or "")
+            )
             self.status_changed.emit("連線中")
             while not self._stop_evt.is_set():
                 try:
-                    raw = grab_single_http_jpeg(url, timeout=3.0)
+                    raw = grab_single_http_jpeg(eff_url, timeout=2.5)
                     if raw:
                         img = QImage.fromData(raw, "JPEG")
                         if not img.isNull():
@@ -159,14 +187,18 @@ class _CameraStreamThread(QThread):
             return
 
         if url.startswith("rtsp://"):
-            while not self._stop_evt.is_set():
-                proc = start_rtsp_mjpeg_process(url)
+            candidates = build_candidate_rtsp_urls(self.cam)
+            cand_idx = 0
+            while not self._stop_evt.is_set() and candidates:
+                eff_url = candidates[cand_idx % len(candidates)]
+                proc = start_rtsp_mjpeg_process(eff_url)
                 if proc is None or proc.stdout is None:
                     self.status_changed.emit("無法解碼")
                     return
                 self._proc = proc
                 self.status_changed.emit("連線中")
                 buf = bytearray()
+                got_frame = False
                 try:
                     while not self._stop_evt.is_set():
                         chunk = proc.stdout.read(8192)
@@ -186,13 +218,14 @@ class _CameraStreamThread(QThread):
                             del buf[: e_idx + 2]
                             img = QImage.fromData(jpg, "JPEG")
                             if not img.isNull():
+                                got_frame = True
                                 self.frame_ready.emit(img)
                 except Exception:
                     pass
                 finally:
                     try:
                         proc.terminate()
-                        proc.wait(timeout=1.5)
+                        proc.wait(timeout=1.0)
                     except Exception:
                         try:
                             proc.kill()
@@ -200,8 +233,10 @@ class _CameraStreamThread(QThread):
                             pass
                     self._proc = None
                 if not self._stop_evt.is_set():
+                    if not got_frame:
+                        cand_idx += 1  # Try next brand RTSP sub-stream path
                     self.status_changed.emit("重連中")
-                    self._stop_evt.wait(2.5)
+                    self._stop_evt.wait(2.0)
             return
 
         self.status_changed.emit("網址無效")
@@ -275,6 +310,8 @@ class _CameraTile(QFrame):
 class _ScreenWallWindow(QWidget):
     """Dedicated monitor wall window positioned onto a specific physical screen."""
 
+    closed = Signal(object)
+
     def __init__(self, alloc: ScreenAllocation, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.alloc = alloc
@@ -323,14 +360,11 @@ class _ScreenWallWindow(QWidget):
         QShortcut(QKeySequence("Escape"), self, activated=self.close)
 
     def stop_streams(self) -> None:
-        for th in self._threads:
-            th.stop_stream()
-        for th in self._threads:
-            th.wait(1200)
-        self._threads.clear()
+        _retire_camera_threads(self._threads)
 
     def closeEvent(self, event) -> None:
         self.stop_streams()
+        self.closed.emit(self)
         super().closeEvent(event)
 
 
@@ -453,6 +487,7 @@ class CCTVWallView(BaseModuleView):
         btn_more.setProperty("ghost", True)
         menu = QMenu(self)
         menu.addAction("手動新增監控鏡頭…", self._on_add_camera)
+        menu.addAction("設定區網鏡頭預設帳密…", self._on_default_creds)
         menu.addAction("載入 10 支鏡頭示範牆", lambda: self._on_load_demo(10))
         menu.addAction("載入 4 支鏡頭示範牆（1分4）", lambda: self._on_load_demo(4))
         menu.addSeparator()
@@ -495,21 +530,34 @@ class CCTVWallView(BaseModuleView):
         return max(1, len(QGuiApplication.screens()))
 
     def _stop_embedded_streams(self) -> None:
-        for th in self._threads:
-            th.stop_stream()
-        for th in self._threads:
-            th.wait(1000)
-        self._threads.clear()
+        _retire_camera_threads(self._threads)
 
-    def close_external_walls(self) -> None:
+    def _on_wall_window_closed(self, win: object) -> None:
+        if win in self._wall_windows:
+            self._wall_windows.remove(win)  # type: ignore[arg-type]
+        if not self._wall_windows:
+            self.btn_close_walls.setVisible(False)
+            if self._cameras and not self._threads:
+                self._rebuild_embedded_wall()
+
+    def close_external_walls(self, resume_embedded: bool = True) -> None:
         for win in list(self._wall_windows):
+            if not resume_embedded:
+                try:
+                    win.closed.disconnect(self._on_wall_window_closed)
+                except Exception:
+                    pass
             win.close()
         self._wall_windows.clear()
         self.btn_close_walls.setVisible(False)
 
     def stop_all_streams(self) -> None:
         self._stop_embedded_streams()
-        self.close_external_walls()
+        for win in list(self._wall_windows):
+            win.closed.disconnect(self._on_wall_window_closed)
+            win.close()
+        self._wall_windows.clear()
+        self.btn_close_walls.setVisible(False)
 
     def _clear_wall_grid(self) -> None:
         self._stop_embedded_streams()
@@ -610,6 +658,7 @@ class CCTVWallView(BaseModuleView):
     def _open_single_zoom(self, cam: Dict[str, Any]) -> None:
         alloc = ScreenAllocation(screen_index=0, rows=1, cols=1, split_label="1分1", cameras=[cam])
         win = _ScreenWallWindow(alloc)
+        win.closed.connect(self._on_wall_window_closed)
         win.resize(960, 580)
         win.show()
         self._wall_windows.append(win)
@@ -647,11 +696,14 @@ class CCTVWallView(BaseModuleView):
         if not self._cameras:
             show_friendly_error(self, "尚未連線鏡頭", "請先點「自動搜尋區網鏡頭」，或從「⋯ 更多操作」載入示範鏡頭。")
             return
-        self.close_external_walls()
+        self.close_external_walls(resume_embedded=False)
+        # Pause embedded wall streams so we never open duplicate ffmpeg processes per camera
+        self._stop_embedded_streams()
         screens = QGuiApplication.screens()
         allocs = compute_screen_allocation(self._cameras, len(screens))
         for alloc in allocs:
             win = _ScreenWallWindow(alloc)
+            win.closed.connect(self._on_wall_window_closed)
             if alloc.screen_index < len(screens):
                 geom = screens[alloc.screen_index].availableGeometry()
                 win.setGeometry(geom)
@@ -659,6 +711,34 @@ class CCTVWallView(BaseModuleView):
             self._wall_windows.append(win)
         self.btn_close_walls.setVisible(True)
         self.status_message.emit(f"已將 {len(self._cameras)} 支鏡頭自動分配完成：{summarize_allocation(allocs)}。")
+
+    def _on_default_creds(self) -> None:
+        cfg = self.service.config
+        if cfg is None:
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("設定區網鏡頭預設帳密")
+        dlg.resize(360, 170)
+        lay = QVBoxLayout(dlg)
+        form = QFormLayout()
+        u_edit = QLineEdit(cfg.cctv_default_user)
+        u_edit.setPlaceholderText("例如：admin")
+        p_edit = QLineEdit(cfg.cctv_default_password)
+        p_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        p_edit.setPlaceholderText("將以系統級加密儲存")
+        form.addRow("預設帳號：", u_edit)
+        form.addRow("預設密碼：", p_edit)
+        lay.addLayout(form)
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        btns.accepted.connect(dlg.accept)
+        btns.rejected.connect(dlg.reject)
+        lay.addWidget(btns)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            cfg.cctv_default_user = u_edit.text().strip()
+            cfg.cctv_default_password = p_edit.text().strip()
+            if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
+                cfg.save_to_env()
+            self.status_message.emit("已保存區網鏡頭預設帳密，之後自動搜尋會自動套用。")
 
     def _on_add_camera(self) -> None:
         dlg = _AddCameraDialog(self)

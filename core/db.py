@@ -12,6 +12,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from core.paths import get_db_path
 from core.sanitize import safe_float
+from core.secret_store import decrypt_secret, encrypt_secret, is_encrypted_secret
 
 
 def tokenize_for_fts(text: str) -> str:
@@ -746,14 +747,39 @@ class WorkbenchDB:
     # ------------------------------------------------------------------
     # Module 9: Local Network CCTV Cameras (Video Wall)
     # ------------------------------------------------------------------
+    @staticmethod
+    def _strip_url_credentials(url: str) -> tuple[str, str, str]:
+        """Strip user:pass@ from rtsp/http URLs so credentials are never stored plaintext in stream_url."""
+        from urllib.parse import unquote, urlsplit, urlunsplit
+
+        s = str(url or "").strip()
+        if not s.startswith(("rtsp://", "http://", "https://")):
+            return s, "", ""
+        parts = urlsplit(s)
+        if not parts.username and not parts.password:
+            return s, "", ""
+        raw_host = parts.hostname or ""
+        host = f"[{raw_host}]" if ":" in raw_host else raw_host
+        netloc = f"{host}:{parts.port}" if parts.port else host
+        clean = urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+        return clean, unquote(parts.username or ""), unquote(parts.password or "")
+
     def upsert_cctv_camera(self, cam: Dict[str, Any]) -> int:
         now = datetime.now().isoformat(timespec="seconds")
-        url = str(cam.get("stream_url", "")).strip()
-        if not url:
+        raw_url = str(cam.get("stream_url", "")).strip()
+        if not raw_url:
             raise ValueError("鏡頭串流網址不可為空")
+        clean_url, url_user, url_pass = self._strip_url_credentials(raw_url)
+        user = str(cam.get("username", "")).strip() or url_user
+        raw_pass = str(cam.get("password", "")).strip() or url_pass
+        stored_pass = (
+            raw_pass
+            if (not raw_pass or is_encrypted_secret(raw_pass))
+            else encrypt_secret(raw_pass)
+        )
         with self.connect() as conn:
             existing = conn.execute(
-                "SELECT cam_id FROM cctv_cameras WHERE stream_url = ?", (url,)
+                "SELECT cam_id FROM cctv_cameras WHERE stream_url = ?", (clean_url,)
             ).fetchone()
             if existing:
                 cam_id = int(existing["cam_id"])
@@ -768,8 +794,8 @@ class WorkbenchDB:
                         str(cam.get("name", "")).strip() or "監控鏡頭",
                         str(cam.get("ip_address", "")).strip(),
                         int(cam.get("port", 554) or 554),
-                        str(cam.get("username", "")).strip(),
-                        str(cam.get("password", "")).strip(),
+                        user,
+                        stored_pass,
                         str(cam.get("location", "")).strip(),
                         str(cam.get("protocol", "RTSP")).strip() or "RTSP",
                         1 if cam.get("enabled", True) else 0,
@@ -789,9 +815,9 @@ class WorkbenchDB:
                     str(cam.get("name", "")).strip() or "監控鏡頭",
                     str(cam.get("ip_address", "")).strip(),
                     int(cam.get("port", 554) or 554),
-                    url,
-                    str(cam.get("username", "")).strip(),
-                    str(cam.get("password", "")).strip(),
+                    clean_url,
+                    user,
+                    stored_pass,
                     str(cam.get("location", "")).strip(),
                     str(cam.get("protocol", "RTSP")).strip() or "RTSP",
                     1 if cam.get("enabled", True) else 0,
@@ -806,7 +832,15 @@ class WorkbenchDB:
             sql += " WHERE enabled = 1"
         sql += " ORDER BY cam_id ASC"
         with self.connect() as conn:
-            return [dict(r) for r in conn.execute(sql).fetchall()]
+            rows = [dict(r) for r in conn.execute(sql).fetchall()]
+        for r in rows:
+            raw_p = str(r.get("password") or "")
+            if raw_p and is_encrypted_secret(raw_p):
+                try:
+                    r["password"] = decrypt_secret(raw_p)
+                except Exception:
+                    r["password"] = ""
+        return rows
 
     def delete_cctv_camera(self, cam_id: int) -> None:
         with self.connect() as conn:

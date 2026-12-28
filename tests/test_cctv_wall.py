@@ -81,12 +81,106 @@ def test_cctv_service_persistence_and_view_rendering(tmp_path: Path):
         assert len(view._tiles) == 4
         assert "鏡頭：4 支" in view.lbl_summary.text()
 
-        # Allocate onto screen(s) and close cleanly
+        # Allocate onto screen(s), close single window -> list & button must clean up automatically
         view._on_allocate_screens()
         assert len(view._wall_windows) >= 1
-        view.close_external_walls()
+        assert view.btn_close_walls.isVisible() or not view.btn_close_walls.isHidden()
+        view._wall_windows[0].close()
+        app.processEvents()
         assert len(view._wall_windows) == 0
+        assert view.btn_close_walls.isHidden()
     finally:
         view.stop_all_streams()
         view.close()
         app.processEvents()
+
+
+def test_cctv_password_encrypted_at_rest_and_candidate_rtsp_urls(tmp_path: Path):
+    import sqlite3
+    from services.cctv_wall import build_candidate_rtsp_urls
+
+    db_path = tmp_path / "cctv_sec.db"
+    db = WorkbenchDB(db_path)
+    db.upsert_cctv_camera({
+        "name": "海康正門",
+        "ip_address": "192.168.1.66",
+        "port": 554,
+        "stream_url": "rtsp://admin:SuperSecret99@192.168.1.66:554/Streaming/Channels/102",
+        "protocol": "RTSP",
+    })
+
+    # Verify raw SQLite row does NOT contain plaintext password in stream_url or password column
+    conn = sqlite3.connect(str(db_path))
+    row = conn.execute("SELECT stream_url, username, password FROM cctv_cameras").fetchone()
+    conn.close()
+    assert row is not None
+    assert "SuperSecret99" not in row[0]
+    assert row[1] == "admin"
+    assert "SuperSecret99" not in row[2]
+
+    # Loaded camera decrypts password cleanly & builds multi-brand fallback URLs
+    cams = db.list_cctv_cameras()
+    assert len(cams) == 1
+    assert cams[0]["password"] == "SuperSecret99"
+    cands = build_candidate_rtsp_urls(cams[0])
+    assert len(cands) >= 3
+    assert any("Streaming/Channels/102" in u and "SuperSecret99" in u for u in cands)
+    assert any("cam/realmonitor" in u for u in cands)
+    assert any("stream2" in u for u in cands)
+
+
+def test_cctv_over_16_grid_and_rtsp_handshake_and_http_jpeg_probe():
+    import socket
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from services.cctv_wall import grab_single_http_jpeg, probe_rtsp_handshake
+
+    # 20 cameras on 1 screen -> consistent 4x5 (1分20)
+    assert compute_split_grid(20) == (4, 5, "1分20")
+
+    # Local fake RTSP server vs non-RTSP server
+    rtsp_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    rtsp_srv.bind(("127.0.0.1", 0))
+    rtsp_port = rtsp_srv.getsockname()[1]
+    rtsp_srv.listen(1)
+
+    def _serve_rtsp():
+        conn, _ = rtsp_srv.accept()
+        conn.recv(256)
+        conn.sendall(b"RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\n")
+        conn.close()
+        rtsp_srv.close()
+
+    t1 = threading.Thread(target=_serve_rtsp, daemon=True)
+    t1.start()
+    assert probe_rtsp_handshake("127.0.0.1", rtsp_port, timeout=1.0) is True
+    t1.join(timeout=2)
+
+    # Local HTTP server serving HTML (not JPEG) vs valid JPEG
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/jpg":
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.end_headers()
+                self.wfile.write(b"\xff\xd8\xff\xe0TESTJPEG\xff\xd9")
+            else:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(b"<html>router admin</html>")
+
+        def log_message(self, *args):
+            pass
+
+    httpd = HTTPServer(("127.0.0.1", 0), _Handler)
+    hport = httpd.server_address[1]
+    th = threading.Thread(target=httpd.serve_forever, daemon=True)
+    th.start()
+    try:
+        assert grab_single_http_jpeg(f"http://127.0.0.1:{hport}/html", timeout=1.0) is None
+        jpg = grab_single_http_jpeg(f"http://127.0.0.1:{hport}/jpg", timeout=1.0)
+        assert jpg is not None and jpg.startswith(b"\xff\xd8")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

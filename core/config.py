@@ -23,6 +23,7 @@ SECRET_ENV_KEYS = (
     "VIDEO_API_KEY",
     "UPDATE_GITHUB_TOKEN",
     "MQTT_PASSWORD",
+    "CCTV_DEFAULT_PASSWORD",
 )
 
 ALL_TOGGLEABLE_MODULES: list[tuple[str, str]] = [
@@ -103,6 +104,8 @@ class AppConfig:
     mqtt_password: str = ""     # DPAPI encrypted in .env
     mobile_sync_enabled: bool = False
     last_active_at: str = ""    # ISO timestamp for sliding-session inactivity check
+    cctv_default_user: str = ""
+    cctv_default_password: str = ""  # DPAPI encrypted in .env
     extra: Dict[str, str] = field(default_factory=dict)
 
     @property
@@ -255,6 +258,8 @@ class AppConfig:
             mqtt_password=get("MQTT_PASSWORD", ""),
             mobile_sync_enabled=get("MOBILE_SYNC_ENABLED", "false").lower() == "true",
             last_active_at=get("LAST_ACTIVE_AT", ""),
+            cctv_default_user=get("CCTV_DEFAULT_USER", ""),
+            cctv_default_password=get("CCTV_DEFAULT_PASSWORD", ""),
         )
         # Auto-migrate any plaintext API keys in the default runtime .env to DPAPI encrypted storage
         if (
@@ -319,6 +324,8 @@ class AppConfig:
             "MQTT_PASSWORD": str(self.mqtt_password or "").replace("\r", "").replace("\n", "").strip(),
             "MOBILE_SYNC_ENABLED": "true" if self.mobile_sync_enabled else "false",
             "LAST_ACTIVE_AT": str(self.last_active_at or "").replace("\r", "").replace("\n", "").strip(),
+            "CCTV_DEFAULT_USER": str(self.cctv_default_user or "").replace("\r", "").replace("\n", "").strip(),
+            "CCTV_DEFAULT_PASSWORD": str(self.cctv_default_password or "").replace("\r", "").replace("\n", "").strip(),
         }
         lines = ["# 本機環境設定檔（由桌面工作台自動儲存，金鑰已以系統級 DPAPI 加密保護）"]
         for k, v in env_updates.items():
