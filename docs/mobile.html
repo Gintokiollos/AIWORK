@@ -162,6 +162,29 @@
 <script>
 const DEFAULT_CLOUD_HOST = 'broker.emqx.io';
 const DEFAULT_CLOUD_WS_PORT = 8084;
+const IDLE_REAUTH_MS = 14 * 24 * 60 * 60 * 1000; // 14 days sliding inactivity window
+
+let _lastTouchTs = 0;
+function touchMobileActivity(force) {
+  const now = Date.now();
+  if (!force && (now - _lastTouchTs) < 60000) return;
+  _lastTouchTs = now;
+  try { localStorage.setItem('aiwork_last_active_at', String(now)); } catch (e) {}
+}
+
+function isMobileIdleExpired() {
+  try {
+    const raw = Number(localStorage.getItem('aiwork_last_active_at') || '0');
+    if (!Number.isFinite(raw) || raw <= 0) return false;
+    return (Date.now() - raw) > IDLE_REAUTH_MS;
+  } catch (e) {
+    return false;
+  }
+}
+
+['click', 'touchstart', 'keydown'].forEach(ev => {
+  document.addEventListener(ev, () => touchMobileActivity(false), { passive: true });
+});
 
 const TAB_META = {
   dispatch: { icon: '📷', label: '派班打卡' },
@@ -341,7 +364,12 @@ function applyCompanyProfile(prof) {
     return `<button id="nav_${escHtml(k)}" data-tab="${escHtml(k)}" onclick="switchTab(this.dataset.tab)"><span class="ic">${escHtml(m.icon)}</span>${escHtml(m.label)}</button>`;
   }).join('');
   if (Array.isArray(prof.employees)) populateEmployees(prof.employees);
-  switchTab(safeTabs[0]);
+  let startTab = safeTabs[0];
+  try {
+    const savedTab = localStorage.getItem('aiwork_last_tab');
+    if (savedTab && safeTabs.includes(savedTab)) startTab = savedTab;
+  } catch (e) {}
+  switchTab(startTab);
 }
 
 function connectCloud(code, cloudCfg) {
@@ -427,6 +455,7 @@ function doBind(codeOverride, cloudOverride) {
       localStorage.removeItem('aiwork_cloud_cfg');
     }
   } catch (e) {}
+  touchMobileActivity(true);
   connectCloud(rawCode, cfgToUse);
 }
 
@@ -446,6 +475,8 @@ function unbindCompany() {
 function switchTab(tab) {
   const validTabs = ['dispatch', 'inspect', 'certs', 'leave'];
   const target = validTabs.includes(tab) ? tab : 'dispatch';
+  try { localStorage.setItem('aiwork_last_tab', target); } catch (e) {}
+  touchMobileActivity(false);
   validTabs.forEach(k => {
     document.getElementById('tab_' + k).classList.toggle('hidden', k !== target);
     const btn = document.getElementById('nav_' + k);
@@ -623,6 +654,12 @@ document.getElementById('lvEnd').value = todayStr;
     if (savedC) {
       activeCloudCfg = savedCfg && savedCfg.b ? savedCfg : null;
       document.getElementById('bindCodeInput').value = savedC;
+      if (currentWorker) document.getElementById('bindWorkerInput').value = currentWorker;
+      if (isMobileIdleExpired()) {
+        document.getElementById('bindErr').textContent = '您已超過 14 天未使用，請點下方按鈕重新確認綁定。';
+        return;
+      }
+      touchMobileActivity(true);
       doBind(savedC, activeCloudCfg);
     }
   } catch (e) {}

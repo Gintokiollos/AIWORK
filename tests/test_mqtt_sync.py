@@ -253,3 +253,25 @@ def test_qr_code_generation_and_no_mqtt_fields_in_mobile_html():
     html_src = (Path(__file__).resolve().parent.parent / "docs" / "mobile.html").read_text(encoding="utf-8")
     for forbidden in ("mqttHost", "mqttPort", "mqttUser", "mqttPass", "WSS Port", "MQTT 密碼"):
         assert forbidden not in html_src, f"Mobile HTML should not expose {forbidden} to cleaners"
+    assert "IDLE_REAUTH_MS" in html_src and "touchMobileActivity" in html_src
+
+
+def test_sliding_session_persistence_and_idle_expiry(tmp_path: Path):
+    from datetime import datetime, timedelta
+
+    env_p = tmp_path / ".env"
+    t0 = datetime(2026, 12, 1, 10, 0, 0)
+    cfg = AppConfig(company_bind_code="KEEP99", mobile_sync_enabled=True)
+    cfg.touch_activity(save=True, env_path=env_p, now=t0)
+
+    loaded = AppConfig.load(env_path=env_p)
+    assert loaded.mobile_sync_enabled is True
+    assert loaded.last_active_at == t0.isoformat(timespec="seconds")
+
+    # Continuous usage within 30 days -> NOT expired
+    assert loaded.is_idle_expired(max_idle_days=30, now=t0 + timedelta(days=29, hours=23)) is False
+    # Slide forward on day 20 -> still valid on day 45
+    loaded.touch_activity(save=True, env_path=env_p, now=t0 + timedelta(days=20))
+    assert loaded.is_idle_expired(max_idle_days=30, now=t0 + timedelta(days=45)) is False
+    # Untouched for > 30 days -> requires re-verification
+    assert loaded.is_idle_expired(max_idle_days=30, now=t0 + timedelta(days=51)) is True

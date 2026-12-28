@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from dotenv import dotenv_values, load_dotenv
 
@@ -13,6 +14,8 @@ from core.paths import get_env_file_path
 from core.sanitize import safe_float, safe_int
 from core.secret_store import decrypt_secret, encrypt_secret, is_encrypted_secret
 from core.version import DEFAULT_UPDATE_REPO
+
+DEFAULT_IDLE_REAUTH_DAYS = 30
 
 SECRET_ENV_KEYS = (
     "LLM_API_KEY",
@@ -97,11 +100,34 @@ class AppConfig:
     mqtt_ws_port: int = 8084
     mqtt_username: str = ""
     mqtt_password: str = ""     # DPAPI encrypted in .env
+    mobile_sync_enabled: bool = False
+    last_active_at: str = ""    # ISO timestamp for sliding-session inactivity check
     extra: Dict[str, str] = field(default_factory=dict)
 
     @property
     def is_mqtt_configured(self) -> bool:
         return bool((self.company_bind_code or "AIWORK88").strip())
+
+    def is_idle_expired(self, max_idle_days: int = DEFAULT_IDLE_REAUTH_DAYS, now: Optional[datetime] = None) -> bool:
+        """Return True only when the app has been untouched for longer than max_idle_days."""
+        raw = (self.last_active_at or "").strip()
+        if not raw:
+            return False
+        try:
+            last_dt = datetime.fromisoformat(raw)
+        except ValueError:
+            return False
+        cur = now or datetime.now()
+        return (cur - last_dt) > timedelta(days=max_idle_days)
+
+    def touch_activity(self, save: bool = False, env_path: Optional[Path] = None, now: Optional[datetime] = None) -> None:
+        """Slide the last-active timestamp forward so active users never need to re-verify."""
+        self.last_active_at = (now or datetime.now()).isoformat(timespec="seconds")
+        if save:
+            try:
+                self.save_to_env(env_path)
+            except OSError:
+                pass
 
     def get_enabled_module_keys(self) -> set[str]:
         """Return active module keys based on selected industry template (always includes 'home')."""
@@ -226,6 +252,8 @@ class AppConfig:
             mqtt_ws_port=get_int("MQTT_WS_PORT", 8084, min_val=1, max_val=65535),
             mqtt_username=get("MQTT_USERNAME", ""),
             mqtt_password=get("MQTT_PASSWORD", ""),
+            mobile_sync_enabled=get("MOBILE_SYNC_ENABLED", "false").lower() == "true",
+            last_active_at=get("LAST_ACTIVE_AT", ""),
         )
         # Auto-migrate any plaintext API keys in the default runtime .env to DPAPI encrypted storage
         if (
@@ -288,6 +316,8 @@ class AppConfig:
             "MQTT_WS_PORT": str(self.mqtt_ws_port),
             "MQTT_USERNAME": str(self.mqtt_username or "").replace("\r", "").replace("\n", "").strip(),
             "MQTT_PASSWORD": str(self.mqtt_password or "").replace("\r", "").replace("\n", "").strip(),
+            "MOBILE_SYNC_ENABLED": "true" if self.mobile_sync_enabled else "false",
+            "LAST_ACTIVE_AT": str(self.last_active_at or "").replace("\r", "").replace("\n", "").strip(),
         }
         lines = ["# 本機環境設定檔（由桌面工作台自動儲存，金鑰已以系統級 DPAPI 加密保護）"]
         for k, v in env_updates.items():

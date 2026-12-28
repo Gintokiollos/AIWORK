@@ -107,9 +107,16 @@ class MainWindow(QMainWindow):
         # Select Home by default
         self.navigate_to_module(0)
 
-        # Silently check GitHub Releases for newer versions shortly after launch (skip in offscreen tests)
-        if self.config.auto_check_updates and os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
-            QTimer.singleShot(1500, self._check_updates_silently)
+        # Sliding-session restoration & update check (skip background network in offscreen tests)
+        if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
+            if self.config.is_idle_expired():
+                self._set_task_status("您已長時間未使用本系統，請確認設定後再重新啟動手機端同步。")
+            else:
+                self.config.touch_activity(save=True)
+                if self.config.mobile_sync_enabled and hasattr(self, "dispatch_view"):
+                    QTimer.singleShot(800, lambda: self.dispatch_view.btn_mqtt_sync.setChecked(True))
+            if self.config.auto_check_updates:
+                QTimer.singleShot(1500, self._check_updates_silently)
 
     def _init_services_and_views(self) -> None:
         self.doc_service = DocOrganizerService(self.llm, self.db)
@@ -583,7 +590,9 @@ class MainWindow(QMainWindow):
                 upd_w.request_cancel()
                 upd_w.wait(1500)
         if hasattr(self, "dispatch_view") and hasattr(self.dispatch_view, "stop_mqtt_sync"):
-            self.dispatch_view.stop_mqtt_sync()
+            self.dispatch_view.stop_mqtt_sync(persist=False)
+        if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
+            self.config.touch_activity(save=True)
         for _, view in self.module_entries:
             view.stop_active_worker(1500)
         wait_for_orphan_probe_workers(5000)
@@ -598,6 +607,7 @@ class MainWindow(QMainWindow):
         prev_token = self.config.update_github_token
         dlg = SettingsDialog(self.config, self)
         if dlg.exec():
+            self.config.touch_activity(save=True)
             self.llm._client = None
             self.embedding._client = None
             self.report_view.online_check.setChecked(self.config.enable_web_search)

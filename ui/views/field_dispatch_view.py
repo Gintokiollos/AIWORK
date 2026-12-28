@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import date
 from pathlib import Path
 
@@ -536,6 +537,8 @@ class FieldDispatchView(BaseModuleView):
                 self.btn_mqtt_sync.setEnabled(True)
                 if ok:
                     self.btn_mqtt_sync.setText("停止手機端同步")
+                    self.service.config.mobile_sync_enabled = True
+                    self.service.config.touch_activity(save=os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen")
                     self._refresh_sync_badge()
                     self.status_message.emit(str(msg))
                 else:
@@ -561,8 +564,11 @@ class FieldDispatchView(BaseModuleView):
         else:
             self.stop_mqtt_sync()
 
-    def stop_mqtt_sync(self) -> None:
+    def stop_mqtt_sync(self, persist: bool = True) -> None:
         self._mqtt_sync.stop()
+        if persist and self.service.config.mobile_sync_enabled:
+            self.service.config.mobile_sync_enabled = False
+            self.service.config.touch_activity(save=os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen")
         self.btn_mqtt_sync.setEnabled(True)
         self.btn_mqtt_sync.blockSignals(True)
         self.btn_mqtt_sync.setChecked(False)
