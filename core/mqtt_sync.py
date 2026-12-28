@@ -32,9 +32,16 @@ from core.db import WorkbenchDB
 from core.paths import get_data_dir
 from core.version import DEFAULT_UPDATE_REPO
 
-DEFAULT_PUBLIC_MQTT_HOST = "broker.emqx.io"
-DEFAULT_PUBLIC_MQTT_PORT = 8883
-DEFAULT_PUBLIC_MQTT_WS_PORT = 8084
+DEFAULT_MQTT_HOST = "s6c2e6c2.aka.ap-southeast-1.emqxsl.com"
+DEFAULT_MQTT_PORT = 8883
+DEFAULT_MQTT_WS_PORT = 8084
+DEFAULT_MQTT_USERNAME = "triomate"
+DEFAULT_MQTT_PASSWORD = "momo123456"
+
+# Backward-compatible aliases
+DEFAULT_PUBLIC_MQTT_HOST = DEFAULT_MQTT_HOST
+DEFAULT_PUBLIC_MQTT_PORT = DEFAULT_MQTT_PORT
+DEFAULT_PUBLIC_MQTT_WS_PORT = DEFAULT_MQTT_WS_PORT
 
 MOBILE_THEME_BY_PROFILE: dict[str, dict[str, Any]] = {
     "cleaning": {
@@ -196,13 +203,25 @@ class MqttSyncClient:
 
     @property
     def effective_host(self) -> str:
-        return (self.config.mqtt_broker_host or "").strip() or DEFAULT_PUBLIC_MQTT_HOST
+        return (self.config.mqtt_broker_host or "").strip() or DEFAULT_MQTT_HOST
 
     @property
     def effective_port(self) -> int:
         if (self.config.mqtt_broker_host or "").strip():
-            return int(self.config.mqtt_broker_port or DEFAULT_PUBLIC_MQTT_PORT)
-        return DEFAULT_PUBLIC_MQTT_PORT
+            return int(self.config.mqtt_broker_port or DEFAULT_MQTT_PORT)
+        return DEFAULT_MQTT_PORT
+
+    @property
+    def effective_username(self) -> str:
+        if (self.config.mqtt_broker_host or "").strip() and (self.config.mqtt_broker_host or "").strip() != DEFAULT_MQTT_HOST:
+            return (self.config.mqtt_username or "").strip()
+        return (self.config.mqtt_username or "").strip() or DEFAULT_MQTT_USERNAME
+
+    @property
+    def effective_password(self) -> str:
+        if (self.config.mqtt_broker_host or "").strip() and (self.config.mqtt_broker_host or "").strip() != DEFAULT_MQTT_HOST:
+            return (self.config.mqtt_password or "").strip()
+        return (self.config.mqtt_password or "").strip() or DEFAULT_MQTT_PASSWORD
 
     @property
     def topic_prefix(self) -> str:
@@ -223,11 +242,10 @@ class MqttSyncClient:
             client_id=cid,
             protocol=mqtt.MQTTv311,
         )
-        if (self.config.mqtt_broker_host or "").strip():
-            user = (self.config.mqtt_username or "").strip()
-            pwd = (self.config.mqtt_password or "").strip()
-            if user:
-                client.username_pw_set(user, pwd)
+        user = self.effective_username
+        pwd = self.effective_password
+        if user:
+            client.username_pw_set(user, pwd)
         if self.effective_port in (8883, 8084):
             ctx = ssl.create_default_context()
             client.tls_set_context(ctx)

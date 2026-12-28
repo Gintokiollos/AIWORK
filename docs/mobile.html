@@ -160,8 +160,10 @@
 
 <script src="mqtt.min.js"></script>
 <script>
-const DEFAULT_CLOUD_HOST = 'broker.emqx.io';
+const DEFAULT_CLOUD_HOST = 's6c2e6c2.aka.ap-southeast-1.emqxsl.com';
 const DEFAULT_CLOUD_WS_PORT = 8084;
+const DEFAULT_CLOUD_USER = 'triomate';
+const DEFAULT_CLOUD_PASS = 'momo123456';
 const IDLE_REAUTH_MS = 14 * 24 * 60 * 60 * 1000; // 14 days sliding inactivity window
 
 let _lastTouchTs = 0;
@@ -384,15 +386,18 @@ function connectCloud(code, cloudCfg) {
   const port = (cloudCfg && cloudCfg.p) ? Number(cloudCfg.p) : DEFAULT_CLOUD_WS_PORT;
   mqttPrefix = computeTopicPrefix(normCode);
 
+  const useCustom = Boolean(cloudCfg && cloudCfg.b && String(cloudCfg.b).trim() !== DEFAULT_CLOUD_HOST);
   const opts = {
     clientId: 'aiwork-mob-' + Math.random().toString(16).slice(2, 10),
     clean: true,
     reconnectPeriod: 4000,
     connectTimeout: 10000,
   };
-  if (cloudCfg && cloudCfg.u) {
-    opts.username = String(cloudCfg.u);
-    opts.password = String(cloudCfg.w || '');
+  const user = useCustom ? String(cloudCfg.u || '') : (cloudCfg && cloudCfg.u ? String(cloudCfg.u) : DEFAULT_CLOUD_USER);
+  const pass = useCustom ? String(cloudCfg.w || '') : (cloudCfg && cloudCfg.w ? String(cloudCfg.w) : DEFAULT_CLOUD_PASS);
+  if (user) {
+    opts.username = user;
+    opts.password = pass;
   }
 
   const wsUrl = `wss://${host}:${port}/mqtt`;
