@@ -529,12 +529,16 @@ def build_stylesheet(dark: bool = False, font_pt: int = DEFAULT_FONT_PT) -> str:
     /* ---- Subtle Splitter ---- */
     QSplitter::handle {{
         background-color: transparent;
-        width: 8px;
-        height: 8px;
+        width: 6px;
+        height: 6px;
+    }}
+    QSplitter::handle:horizontal {{
+        border-left: 1px solid {t['border']};
+        margin: 16px 2px;
     }}
     QSplitter::handle:hover {{
         background-color: {t['border_strong']};
-        border-radius: 3px;
+        border-radius: 2px;
     }}
 
     /* ---- Minimal StatusBar & Pills ---- */

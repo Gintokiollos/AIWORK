@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 
 from core.db import WorkbenchDB
 from ui.views.base_view import BaseModuleView
-from ui.widgets.common import reveal_in_file_manager
+from ui.widgets.common import configure_accessible_table, reveal_in_file_manager
 
 
 class TaskLogView(BaseModuleView):
@@ -43,9 +43,7 @@ class TaskLogView(BaseModuleView):
         lay.addLayout(top)
 
         self.table = QTableWidget(0, 6)
-        self.table.setAlternatingRowColors(True)
-        self.table.verticalHeader().setDefaultSectionSize(34)
-        self.table.verticalHeader().setVisible(False)
+        configure_accessible_table(self.table)
         self.table.setHorizontalHeaderLabels(["時間", "模組", "任務名稱", "狀態", "摘要", "輸出路徑"])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.table.horizontalHeader().setStretchLastSection(True)
