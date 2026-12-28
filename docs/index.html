@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AIWORK 完整圖文使用教學網站（v1.0.9）</title>
+<title>AIWORK 完整圖文使用教學網站（v1.0.10）</title>
 <style>
   :root {
     --navy:#0F2A4A; --blue:#2563EB; --teal:#0D9488; --red:#E11D48; --amber:#D97706;
@@ -130,10 +130,10 @@
 <aside class="sidebar" id="sidebar">
   <div class="brand">
     <h1>⚡ AIWORK 使用教學</h1>
-    <div class="ver">企業多模態 AI 工作台 · v1.0.9</div>
+    <div class="ver">企業多模態 AI 工作台 · v1.0.10</div>
   </div>
   <div class="search-wrap">
-    <input type="text" id="docSearch" placeholder="搜尋功能（如：報價、.doc、藍卡、Wi-Fi）…" oninput="filterSections()">
+    <input type="text" id="docSearch" placeholder="搜尋功能（如：報價、.doc、藍卡、QR Code）…" oninput="filterSections()">
   </div>
   <nav class="nav-list" id="navList">
     <div class="nav-group">新手入門</div>
@@ -144,7 +144,7 @@
     <a href="#quote">3. 自動報價方案（原版 Word/.doc）</a>
     <a href="#tender">4. 澳門政府標書與新聞雷達</a>
     <a href="#dispatch">5. 外勤派班與照片打卡</a>
-    <a href="#mobile">6. 同 Wi-Fi 手機端＋公司綁定碼</a>
+    <a href="#mobile">6. 4G/5G 手機端＋QR Code 綁定</a>
     <a href="#hr">7. 人力資源（證照／請假／薪資／招聘）</a>
     <a href="#inspection">8. 工程巡查與圖檔審圖</a>
 
@@ -165,11 +165,11 @@
   <header class="hero">
     <div class="hero-inner">
       <h2>AIWORK 完整圖文使用教學網站</h2>
-      <p>從零基礎「看紅圈 ① → ② → ③ 就會點」到每一個細項功能全解析。涵蓋電腦版桌面工具、同 Wi-Fi 手機拍照打卡端、公司綁定碼自動排版，以及舊版 <code>.doc</code> 檔案完整支援。</p>
+      <p>從零基礎「看紅圈 ① → ② → ③ 就會點」到每一個細項功能全解析。涵蓋電腦版桌面工具、4G/5G 雲端手機多張拍照打卡端、QR Code 掃碼自動綁定排版，以及舊版 <code>.doc</code> 檔案完整支援。</p>
       <div class="hero-pills">
         <a class="hero-pill" href="#quickstart">🚀 3 分鐘上手</a>
         <a class="hero-pill" href="#quote">📄 1 分鐘做報價單</a>
-        <a class="hero-pill" href="#mobile">📱 同 Wi-Fi 手機打卡</a>
+        <a class="hero-pill" href="#mobile">📱 4G/5G QR 掃碼打卡</a>
         <a class="hero-pill" href="#hr">🪪 證照預警與算薪水</a>
         <a class="hero-pill" href="#settings-faq">❓ 常見問題 FAQ</a>
       </div>
@@ -186,7 +186,7 @@
     <section class="doc-sec" id="quickstart">
       <span class="sec-badge">第 1 章 · 新手必看</span>
       <h2>快速上手：打開軟體先做這 3 件事</h2>
-      <p class="lead">免安裝 Python、免輸入指令！解壓 <code>AIWORK-Windows-v1.0.9.zip</code> 後雙擊 <code>AIWORK.exe</code> 即可啟動。</p>
+      <p class="lead">免安裝 Python、免輸入指令！解壓 <code>AIWORK-Windows-v1.0.10.zip</code> 後雙擊 <code>AIWORK.exe</code> 即可啟動。</p>
       <img class="shot" src="assets/01_home.png" alt="AIWORK 首頁總覽與行業模版切換">
       <ol class="big-steps">
         <li><strong>① 選擇行業模版（左下角）</strong>：點選貴司類型（例如「工程／機電公司」或「清潔／外判服務公司」），用不到的功能會立刻從側邊欄與首頁隱藏。</li>
@@ -266,29 +266,28 @@
     <!-- 5. Field Dispatch -->
     <section class="doc-sec" id="dispatch">
       <span class="sec-badge teal">第 5 章 · 清潔與外勤</span>
-      <h2>外勤派班與員工照片打卡驗收</h2>
-      <p class="lead">專為清潔、外判與物業現場團隊設計：排班指派 → 員工到場/完工拍照 → 主管驗收 → 匯出帶照片的客戶完工報告。</p>
+      <h2>外勤派班與多張完工照打卡驗收</h2>
+      <p class="lead">專為清潔、外判與物業現場團隊設計：排班指派 → 員工 4G/5G 多張拍照上傳（最多 12 張）→ 左下角小格縮圖預覽＋點擊開相簿 → 主管驗收 → 匯出帶全部照片的客戶完工報告。</p>
       <img class="shot" src="assets/04_dispatch.png" alt="外勤派班與照片打卡操作圖解">
       <ol class="big-steps">
         <li><strong>① 按「新增派班任務」</strong>：填寫日期、作業時段、服務地點、清潔／作業項目，員工名單自動從人事名冊帶入。</li>
-        <li><strong>② 收集員工照片</strong>：可點「上傳到場打卡照／上傳完工打卡照」本機匯入，或開啟同 Wi-Fi 手機端讓員工自己拍完直傳。</li>
-        <li><strong>③ 主管右側核對並按「主管驗收通過」</strong>：不達標可寫意見後按「退回重做」。</li>
-        <li><strong>匯出客戶完工報告</strong>：點「⋯ 更多與伺服器同步 → 匯出客戶完工驗收報告」，一鍵產出含前後對比照片的網頁版與 Excel 紀錄。</li>
+        <li><strong>② 收集多張到場／完工照</strong>：員工透過 4G/5G 手機端一次可多選上傳多張清潔完工照；不方便用手機時，主管也可點「⋯ 更多操作 → 本機上傳完工驗收照（可多選）…」在電腦直接多選測試。</li>
+        <li><strong>③ 左下角小格縮圖 ＋ 點擊開大圖相簿</strong>：右側詳情區左下角以緊湊小格顯示 <code>完工驗收照（共 N 張）</code>，點擊即開啟大圖相簿逐張翻頁檢驗，確認後按「主管驗收通過」或填意見按「退回重做」。</li>
+        <li><strong>匯出客戶完工報告</strong>：點「⋯ 更多操作 → 匯出客戶完工驗收報告」，一鍵產出含全部完工照片的網頁版與 Excel 紀錄。</li>
       </ol>
-      <div class="tip">🌐 <strong>預留遠端伺服器與域名接口：</strong>若日後公司租用雲端 Server 與域名，只需在「系統設定 → 進階設定」填入 <code>SYNC_SERVER_URL</code> 與 <code>SYNC_API_TOKEN</code>，即可透過內建 REST API（<code>/api/v1/dispatch/push</code>、<code>/api/v1/checkin/pull</code>、<code>/api/v1/checkin/{id}/review</code>）跨外網同步。</div>
     </section>
 
-    <!-- 6. LAN Mobile App & Binding Code -->
+    <!-- 6. 4G/5G Mobile App & QR Code Binding -->
     <section class="doc-sec" id="mobile">
-      <span class="sec-badge teal">第 6 章 · 免伺服器手機 App</span>
-      <h2>同 Wi-Fi 手機端 ＋ 公司綁定碼自動排版</h2>
-      <p class="lead">免租伺服器、免買域名、免上架商店！手機跟電腦連<strong>同一個 Wi-Fi</strong>，輸入公司綁定碼，手機畫面自動切換成貴司專屬 App 排版！</p>
-      <img class="shot" src="assets/01_pc_lan_live.png" alt="電腦端啟動同Wi-Fi手機服務實機截圖">
+      <span class="sec-badge teal">第 6 章 · 4G/5G 免帳密手機 App</span>
+      <h2>4G/5G 雲端手機端 ＋ QR Code 掃碼綁定</h2>
+      <p class="lead">免同 Wi-Fi、免租伺服器、免帳號密碼！員工在全澳任何大樓／工地用 4G/5G 掃描主管電腦的 <strong>QR Code</strong>（或輸入公司綁定碼），點選自己姓名即可開始多張拍照打卡！</p>
+      <img class="shot" src="assets/01_pc_qr_bind.png" alt="電腦端員工綁定QR Code視窗" style="max-width:380px;">
       <ol class="big-steps">
-        <li><strong>① 電腦端一鍵開啟</strong>：在「外勤派班打卡」點綠色按鈕「<strong>啟動同 Wi-Fi 手機端</strong>」（首次開啟若 Windows 防火牆跳提示，請勾選「私人網路」並按「允許存取」）。</li>
-        <li><strong>② 取得手機網址與綁定碼</strong>：狀態列會顯示 <code>http://192.168.x.x:8765</code> 與 <code>綁定碼</code>（預設 <code>AIWORK88</code>，可在「系統設定 → 一般公司設定」改為貴司專屬碼如 <code>CLEAN88</code>）。</li>
-        <li><strong>③ 員工拍照即時回傳</strong>：員工手機拍完照，幾秒內就會自動出現在電腦右側預覽區。</li>
-        <li><strong>④ 主管直接點驗收</strong>：核對時間戳與照片後一鍵完成驗收。</li>
+        <li><strong>① 電腦端一鍵啟動同步</strong>：在「外勤派班打卡」點綠色按鈕「<strong>啟動手機端同步</strong>」（開啟一次即自動保存，30 天內持續使用重開軟體會自動續連，無需重複點擊）。</li>
+        <li><strong>② 顯示員工綁定 QR Code</strong>：點「<strong>員工綁定 QR Code</strong>」彈出大二維碼與公司綁定碼（預設 <code>AIWORK88</code>），支援一鍵儲存二維碼圖片列印張貼，或複製直連網址發到微信／WhatsApp 群組。</li>
+        <li><strong>③ 員工免帳密一鍵確認身分</strong>：手機掃碼或開啟 <a href="mobile.html" target="_blank">手機端網頁</a> 輸入公司碼後，直接點選自己的姓名即可綁定；<strong>持續使用 14 天內免二次登入</strong>，超過 14 天未碰才需一鍵重新確認。</li>
+        <li><strong>④ 4G/5G 多張拍照即時直達電腦</strong>：員工一次可多選上傳最多 12 張清潔完工照或現場巡查照，幾秒內出現在主管電腦左下角驗收小格。</li>
       </ol>
 
       <h3>員工手機端實機畫面（依公司類型自動變身）</h3>
@@ -417,7 +416,7 @@
         <thead><tr><th style="width:34%;">常見問題</th><th>解決方式</th></tr></thead>
         <tbody>
           <tr><td>畫面文字太小看不清楚？</td><td>點最上方選單「<strong>檢視 → 放大字體</strong>」（或 <code>Ctrl</code> + <code>+</code>）；想切換護眼深色主題點「檢視 → 切換深淺色主題」。</td></tr>
-          <tr><td>手機連不上電腦的同 Wi-Fi 打卡網址？</td><td>① 確認手機與電腦連在同一個 Wi-Fi（非 4G/5G 行動網路）；② 確認電腦端「啟動同 Wi-Fi 手機端」為開啟狀態；③ 確認 Windows 防火牆已允許 <code>AIWORK.exe</code> 通過私人網路。</td></tr>
+          <tr><td>手機掃碼或輸入綁定碼後沒有看到派班任務？</td><td>① 確認電腦端「外勤派班打卡」已點綠色「啟動手機端同步」且顯示綠燈已連線；② 確認手機輸入的公司綁定碼與電腦端一致；③ 確認電腦與手機皆有正常網路（4G/5G 或 Wi-Fi 皆可，不需同 Wi-Fi）。</td></tr>
           <tr><td>換了一台電腦舊的 <code>.env</code> 金鑰不能用？</td><td>因為金鑰以 Windows DPAPI 綁定本機帳號加密保護，換電腦時請刪掉舊 <code>.env</code>，打開軟體在「系統設定」重新填入一次即可。</td></tr>
           <tr><td>找不到剛匯出的檔案？</td><td>直接點主視窗右上角「<strong>輸出資料夾</strong>」，或進入左側「工作紀錄」雙擊最新一筆紀錄。</td></tr>
         </tbody>
