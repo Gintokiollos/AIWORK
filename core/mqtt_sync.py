@@ -17,6 +17,7 @@ Topic layout (isolated by uppercase company_bind_code):
 from __future__ import annotations
 
 import base64
+import io
 import json
 import math
 import ssl
@@ -29,6 +30,11 @@ from typing import Any, Callable, Optional
 from core.config import AppConfig, INDUSTRY_PROFILES
 from core.db import WorkbenchDB
 from core.paths import get_data_dir
+from core.version import DEFAULT_UPDATE_REPO
+
+DEFAULT_PUBLIC_MQTT_HOST = "broker.emqx.io"
+DEFAULT_PUBLIC_MQTT_PORT = 8883
+DEFAULT_PUBLIC_MQTT_WS_PORT = 8084
 
 MOBILE_THEME_BY_PROFILE: dict[str, dict[str, Any]] = {
     "cleaning": {
@@ -110,6 +116,58 @@ def _normalize_bind_code(code: str) -> str:
     return clean or "AIWORK88"
 
 
+def _fnv1a_32_hex(text: str) -> str:
+    """Deterministic 32-bit FNV-1a hex digest (identical in Python and browser JS)."""
+    h = 0x811C9DC5
+    for b in text.encode("utf-8"):
+        h ^= b
+        h = (h * 0x01000193) & 0xFFFFFFFF
+    return f"{h:08x}"
+
+
+def compute_topic_prefix(bind_code: str) -> str:
+    code = _normalize_bind_code(bind_code)
+    tag = _fnv1a_32_hex(f"aiwork-v2:{code}")
+    return f"aiwork/v2/{code}-{tag}"
+
+
+def build_mobile_bind_url(config: AppConfig) -> str:
+    """Build employee one-scan QR / direct bind URL without exposing technical MQTT fields."""
+    repo = (config.update_repo or DEFAULT_UPDATE_REPO).strip().strip("/")
+    if "/" in repo:
+        owner, repo_name = repo.split("/", 1)
+        base_url = f"https://{owner.lower()}.github.io/{repo_name}/mobile.html"
+    else:
+        base_url = "https://gintokiollos.github.io/AIWORK/mobile.html"
+
+    code = _normalize_bind_code(config.company_bind_code)
+    host = (config.mqtt_broker_host or "").strip()
+    if not host or host == DEFAULT_PUBLIC_MQTT_HOST:
+        return f"{base_url}#c={code}"
+
+    # Private broker configured in .env: pack into opaque base64url token so workers never see credentials
+    payload = {
+        "c": code,
+        "b": host,
+        "p": int(config.mqtt_ws_port or DEFAULT_PUBLIC_MQTT_WS_PORT),
+        "u": (config.mqtt_username or "").strip(),
+        "w": (config.mqtt_password or "").strip(),
+    }
+    raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    token = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    return f"{base_url}#q={token}"
+
+
+def make_bind_qr_png(url: str, scale: int = 7) -> bytes:
+    """Render a scannable PNG QR code for the employee mobile bind URL."""
+    import segno
+
+    qr = segno.make(url, error="m")
+    buf = io.BytesIO()
+    qr.save(buf, kind="png", scale=scale, border=2, dark="#0F2A4A", light="#FFFFFF")
+    return buf.getvalue()
+
+
 class MqttSyncClient:
     """Thread-safe paho-mqtt v2 client bridging PC SQLite with 4G/5G mobile PWA."""
 
@@ -137,15 +195,24 @@ class MqttSyncClient:
         return self._connected
 
     @property
+    def effective_host(self) -> str:
+        return (self.config.mqtt_broker_host or "").strip() or DEFAULT_PUBLIC_MQTT_HOST
+
+    @property
+    def effective_port(self) -> int:
+        if (self.config.mqtt_broker_host or "").strip():
+            return int(self.config.mqtt_broker_port or DEFAULT_PUBLIC_MQTT_PORT)
+        return DEFAULT_PUBLIC_MQTT_PORT
+
+    @property
     def topic_prefix(self) -> str:
-        return f"aiwork/{_normalize_bind_code(self.config.company_bind_code)}"
+        return compute_topic_prefix(self.config.company_bind_code)
 
     def needs_reconnect(self) -> bool:
         """True when active MQTT session is subscribed to a stale bind code or broker host."""
         if not self._connected:
             return False
-        cur_host = (self.config.mqtt_broker_host or "").strip()
-        return self._subscribed_prefix != self.topic_prefix or self._connected_host != cur_host
+        return self._subscribed_prefix != self.topic_prefix or self._connected_host != self.effective_host
 
     def _create_paho_client(self, client_id_prefix: str = "aiwork-pc"):
         import paho.mqtt.client as mqtt
@@ -156,20 +223,19 @@ class MqttSyncClient:
             client_id=cid,
             protocol=mqtt.MQTTv311,
         )
-        user = (self.config.mqtt_username or "").strip()
-        pwd = (self.config.mqtt_password or "").strip()
-        if user:
-            client.username_pw_set(user, pwd)
-        if int(self.config.mqtt_broker_port or 8883) in (8883, 8084):
+        if (self.config.mqtt_broker_host or "").strip():
+            user = (self.config.mqtt_username or "").strip()
+            pwd = (self.config.mqtt_password or "").strip()
+            if user:
+                client.username_pw_set(user, pwd)
+        if self.effective_port in (8883, 8084):
             ctx = ssl.create_default_context()
             client.tls_set_context(ctx)
         return client
 
     def test_connection(self, timeout_seconds: float = 8.0) -> tuple[bool, str]:
-        host = (self.config.mqtt_broker_host or "").strip()
-        port = int(self.config.mqtt_broker_port or 8883)
-        if not host:
-            return False, "尚未填寫 MQTT Broker 網址（例如：xxx.emqxsl.com）。"
+        host = self.effective_host
+        port = self.effective_port
         try:
             client = self._create_paho_client("aiwork-probe")
             done = threading.Event()
@@ -200,12 +266,10 @@ class MqttSyncClient:
     def start(self, timeout_seconds: float = 10.0) -> tuple[bool, str]:
         with self._lock:
             if self._connected and self._client is not None:
-                return True, f"MQTT 跨網同步運行中（{self.config.mqtt_broker_host}）"
+                return True, f"雲端手機同步運行中（綁定碼：{_normalize_bind_code(self.config.company_bind_code)}）"
 
-        host = (self.config.mqtt_broker_host or "").strip()
-        port = int(self.config.mqtt_broker_port or 8883)
-        if not host:
-            return False, "請先在「系統設定 → 進階設定」填寫 MQTT Broker 網址與帳密。"
+        host = self.effective_host
+        port = self.effective_port
 
         try:
             client = self._create_paho_client("aiwork-pc")
@@ -431,9 +495,14 @@ class MqttSyncClient:
             if saved_paths:
                 merged = parse_photo_paths(existing_task.get(col)) + saved_paths
                 updates[col] = encode_photo_paths(merged)
+            worker_name = str(data.get("worker_name") or "").strip()
             note = str(data.get("note") or "").strip()
-            if note:
+            if worker_name and note and worker_name not in note:
+                updates["gps_note"] = f"{worker_name} · {note}"
+            elif note:
                 updates["gps_note"] = note
+            elif worker_name:
+                updates["gps_note"] = f"{worker_name} · 手機打卡"
             self.db.update_field_dispatch(task_id, updates)
             self.publish_dispatches()
             if self.on_data_changed:

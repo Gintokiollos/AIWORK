@@ -237,11 +237,11 @@ def test_field_dispatch_delete_clears_right_pane_and_toggle(
         win.dispatch_view.btn_toggle_right.setChecked(True)
         assert not win.dispatch_view.right_pane.isHidden()
 
-        # When MQTT broker is not configured -> copy URL must NOT claim copied
+        # Zero-config bind URL copies cleanly with #c=<CODE> and no MQTT credentials
         emitted: list[str] = []
         win.dispatch_view.status_message.connect(emitted.append)
         win.dispatch_view._on_copy_mqtt_mobile_url()
-        assert not any("已複製" in m for m in emitted)
+        assert any("已複製" in m for m in emitted)
     finally:
         win.close()
         win.deleteLater()

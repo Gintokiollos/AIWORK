@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
-from urllib.parse import urlencode
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QPixmap
@@ -31,10 +30,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.mqtt_sync import MqttSyncClient
+from core.mqtt_sync import MqttSyncClient, build_mobile_bind_url, make_bind_qr_png
 from core.paths import get_exports_dir
 from core.sanitize import is_safe_http_url
-from core.version import DEFAULT_UPDATE_REPO
 from services.field_dispatch import FieldDispatchService, parse_photo_paths
 from ui.views.base_view import BaseModuleView
 from ui.workers import TaskWorker
@@ -182,6 +180,85 @@ class _PhotoGalleryDialog(QDialog):
         self._btn_next.setEnabled(self._idx < len(self._paths) - 1)
 
 
+class _BindQrDialog(QDialog):
+    """Popup showing a scannable company bind QR code and short bind code for workers."""
+
+    def __init__(self, company_name: str, bind_code: str, bind_url: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._bind_url = bind_url
+        self._bind_code = bind_code
+        self._qr_bytes = make_bind_qr_png(bind_url, scale=7)
+
+        self.setWindowTitle("員工手機掃碼綁定公司")
+        self.setFixedWidth(400)
+
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+        lay.setContentsMargins(20, 18, 20, 18)
+
+        lbl_title = QLabel(company_name or "企業外勤工作台")
+        lbl_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl_title.setStyleSheet("font-size: 13pt; font-weight: 700; color: #0F2A4A;")
+        lay.addWidget(lbl_title)
+
+        lbl_hint = QLabel("員工用手機相機／微信掃描下方二維碼即可自動綁定，無需輸入任何帳號或伺服器設定。")
+        lbl_hint.setWordWrap(True)
+        lbl_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl_hint.setStyleSheet("font-size: 9pt; color: #475569;")
+        lay.addWidget(lbl_hint)
+
+        qr_lbl = QLabel()
+        qr_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        qr_lbl.setStyleSheet("background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 12px; padding: 10px;")
+        pm = QPixmap()
+        pm.loadFromData(self._qr_bytes, "PNG")
+        if not pm.isNull():
+            qr_lbl.setPixmap(
+                pm.scaled(240, 240, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            )
+        lay.addWidget(qr_lbl)
+
+        lbl_code = QLabel(f"手動輸入公司綁定碼：{bind_code}")
+        lbl_code.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl_code.setStyleSheet(
+            "font-size: 12pt; font-weight: 700; color: #0F766E; "
+            "background: #F0FDFA; border: 1px solid #99F6E4; border-radius: 8px; padding: 8px;"
+        )
+        lay.addWidget(lbl_code)
+
+        btn_row = QHBoxLayout()
+        btn_copy = QPushButton("複製直連網址")
+        btn_copy.setProperty("primary", True)
+        btn_copy.clicked.connect(self._copy_url)
+        btn_save = QPushButton("儲存二維碼圖片")
+        btn_save.setProperty("teal", True)
+        btn_save.clicked.connect(self._save_png)
+        btn_row.addWidget(btn_copy)
+        btn_row.addWidget(btn_save)
+        lay.addLayout(btn_row)
+
+        self.lbl_status = QLabel("")
+        self.lbl_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_status.setStyleSheet("font-size: 8.5pt; color: #0F766E;")
+        lay.addWidget(self.lbl_status)
+
+    def _copy_url(self) -> None:
+        QApplication.clipboard().setText(self._bind_url)
+        self.lbl_status.setText("已複製直連網址，可直接貼到微信／WhatsApp 群組！")
+
+    def _save_png(self) -> None:
+        out, _ = QFileDialog.getSaveFileName(
+            self,
+            "儲存員工綁定二維碼",
+            f"員工綁定二維碼_{self._bind_code}.png",
+            "PNG 圖片 (*.png)",
+        )
+        if not out:
+            return
+        Path(out).write_bytes(self._qr_bytes)
+        self.lbl_status.setText(f"已儲存至：{Path(out).name}")
+
+
 class _DispatchDialog(QDialog):
     """Create a new field shift dispatch assignment."""
 
@@ -268,11 +345,11 @@ class FieldDispatchView(BaseModuleView):
 
         root.addWidget(
             create_step_guide(
-                "外勤派班與照片打卡：點綠色「啟動 MQTT 4G/5G 手機端」即可透過雲端 MQTT 與員工手機即時互傳派班、現場拍照打卡與主管驗收結果。"
+                "外勤派班與照片打卡：點綠色「啟動手機端同步」，讓員工掃描「員工綁定 QR Code」或輸入公司綁定碼，即可透過 4G/5G 拍照上傳多張完工照。"
             )
         )
 
-        # ---- Top Bar: Clean MQTT-only controls ----
+        # ---- Top Bar: Simple QR & Cloud Sync controls ----
         bar = FlowLayout(h_spacing=8, v_spacing=6)
 
         btn_new = QPushButton("新增派班任務")
@@ -280,18 +357,24 @@ class FieldDispatchView(BaseModuleView):
         btn_new.clicked.connect(self._on_new_dispatch)
         bar.addWidget(btn_new)
 
-        self.btn_mqtt_sync = QPushButton("啟動 MQTT 4G/5G 手機端")
+        self.btn_mqtt_sync = QPushButton("啟動手機端同步")
         self.btn_mqtt_sync.setCheckable(True)
         self.btn_mqtt_sync.setProperty("teal", True)
-        self.btn_mqtt_sync.setToolTip("透過 EMQX Cloud MQTT 與員工 4G/5G 手機即時雙向同步派班、拍照打卡與請假")
+        self.btn_mqtt_sync.setToolTip("啟動 4G/5G 雲端同步，與員工手機即時互傳派班、多張完工照與請假")
         self.btn_mqtt_sync.toggled.connect(self._on_toggle_mqtt)
         bar.addWidget(self.btn_mqtt_sync)
+
+        self.btn_show_qr = QPushButton("員工綁定 QR Code")
+        self.btn_show_qr.setProperty("ghost", True)
+        self.btn_show_qr.setToolTip("顯示公司專屬二維碼與綁定碼，讓清潔／外勤員工一掃即綁定")
+        self.btn_show_qr.clicked.connect(self._on_show_bind_qr)
+        bar.addWidget(self.btn_show_qr)
 
         btn_more = QPushButton("⋯ 更多操作")
         btn_more.setProperty("ghost", True)
         menu = QMenu(self)
-        menu.addAction("複製 4G/5G 手機直連網址", self._on_copy_mqtt_mobile_url)
-        menu.addAction("立即推送最新派班至 MQTT", self.publish_mqtt_if_connected)
+        menu.addAction("複製員工直連網址", self._on_copy_mqtt_mobile_url)
+        menu.addAction("立即同步最新派班至手機", self.publish_mqtt_if_connected)
         menu.addSeparator()
         menu.addAction("本機上傳到場打卡照（可多選）…", lambda: self._on_upload_photo("checkin"))
         menu.addAction("本機上傳完工驗收照（可多選）…", lambda: self._on_upload_photo("checkout"))
@@ -423,22 +506,19 @@ class FieldDispatchView(BaseModuleView):
         code = self.service.config.company_bind_code or "AIWORK88"
         if self._mqtt_sync.is_connected:
             self.sync_badge.setObjectName("OnlineBadgeOn")
-            self.sync_badge.setText(f"MQTT 4G/5G 已連線 ｜ 綁定碼：{code}")
-        elif self.service.config.is_mqtt_configured:
-            self.sync_badge.setObjectName("OnlineBadgeOff")
-            self.sync_badge.setText(f"MQTT 待啟動（綁定碼：{code}）")
+            self.sync_badge.setText(f"手機端已連線 ｜ 綁定碼：{code}")
         else:
             self.sync_badge.setObjectName("OnlineBadgeOff")
-            self.sync_badge.setText("尚未設定 MQTT Broker（請至系統設定填入）")
+            self.sync_badge.setText(f"待啟動同步 ｜ 綁定碼：{code}")
         self.sync_badge.style().unpolish(self.sync_badge)
         self.sync_badge.style().polish(self.sync_badge)
 
     def _on_mqtt_status_changed(self, connected: bool, msg: str) -> None:
         self._refresh_sync_badge()
         if not connected and self.btn_mqtt_sync.isChecked():
-            self.btn_mqtt_sync.setText("MQTT 已斷線（等待重連…）")
+            self.btn_mqtt_sync.setText("連線中斷（重連中…）")
         elif connected and self.btn_mqtt_sync.isChecked():
-            self.btn_mqtt_sync.setText("停止 MQTT 連線")
+            self.btn_mqtt_sync.setText("停止手機端同步")
         if msg:
             self.status_message.emit(msg)
 
@@ -447,33 +527,33 @@ class FieldDispatchView(BaseModuleView):
             if self._mqtt_worker is not None and self._mqtt_worker.isRunning():
                 return
             self.btn_mqtt_sync.setEnabled(False)
-            self.btn_mqtt_sync.setText("連線 EMQX MQTT 中…")
+            self.btn_mqtt_sync.setText("啟動雲端同步中…")
             worker = TaskWorker(self._mqtt_sync.start, pass_callbacks=False)
             self._mqtt_worker = worker
 
             def _done(res: object) -> None:
-                ok, msg = res if isinstance(res, tuple) and len(res) == 2 else (False, "MQTT 連線異常")
+                ok, msg = res if isinstance(res, tuple) and len(res) == 2 else (False, "雲端同步連線異常")
                 self.btn_mqtt_sync.setEnabled(True)
                 if ok:
-                    self.btn_mqtt_sync.setText("停止 MQTT 連線")
+                    self.btn_mqtt_sync.setText("停止手機端同步")
                     self._refresh_sync_badge()
                     self.status_message.emit(str(msg))
                 else:
                     self.btn_mqtt_sync.blockSignals(True)
                     self.btn_mqtt_sync.setChecked(False)
-                    self.btn_mqtt_sync.setText("啟動 MQTT 4G/5G 手機端")
+                    self.btn_mqtt_sync.setText("啟動手機端同步")
                     self.btn_mqtt_sync.blockSignals(False)
                     self._refresh_sync_badge()
-                    show_friendly_error(self, "無法啟動 MQTT 跨網同步", str(msg))
+                    show_friendly_error(self, "無法啟動手機端同步", str(msg))
 
             def _err(err_msg: str) -> None:
                 self.btn_mqtt_sync.setEnabled(True)
                 self.btn_mqtt_sync.blockSignals(True)
                 self.btn_mqtt_sync.setChecked(False)
-                self.btn_mqtt_sync.setText("啟動 MQTT 4G/5G 手機端")
+                self.btn_mqtt_sync.setText("啟動手機端同步")
                 self.btn_mqtt_sync.blockSignals(False)
                 self._refresh_sync_badge()
-                show_friendly_error(self, "無法啟動 MQTT 跨網同步", err_msg)
+                show_friendly_error(self, "無法啟動手機端同步", err_msg)
 
             worker.finished_ok.connect(_done)
             worker.failed.connect(_err)
@@ -486,7 +566,7 @@ class FieldDispatchView(BaseModuleView):
         self.btn_mqtt_sync.setEnabled(True)
         self.btn_mqtt_sync.blockSignals(True)
         self.btn_mqtt_sync.setChecked(False)
-        self.btn_mqtt_sync.setText("啟動 MQTT 4G/5G 手機端")
+        self.btn_mqtt_sync.setText("啟動手機端同步")
         self.btn_mqtt_sync.blockSignals(False)
         self._refresh_sync_badge()
 
@@ -497,27 +577,18 @@ class FieldDispatchView(BaseModuleView):
             except Exception:
                 pass
 
+    def _on_show_bind_qr(self) -> None:
+        cfg = self.service.config
+        code = (cfg.company_bind_code or "AIWORK88").strip().upper()
+        url = build_mobile_bind_url(cfg)
+        dlg = _BindQrDialog(cfg.company_name, code, url, parent=self)
+        dlg.exec()
+
     def _on_copy_mqtt_mobile_url(self) -> None:
         cfg = self.service.config
-        if not cfg.is_mqtt_configured:
-            show_friendly_error(self, "尚未設定 MQTT", "請先在「系統設定 → 進階設定」填寫 EMQX Broker 網址與帳密。")
-            return
-        frag = urlencode({
-            "b": cfg.mqtt_broker_host.strip(),
-            "p": str(cfg.mqtt_ws_port or 8084),
-            "u": cfg.mqtt_username.strip(),
-            "w": cfg.mqtt_password.strip(),
-            "c": (cfg.company_bind_code or "AIWORK88").strip().upper(),
-        })
-        repo = (cfg.update_repo or DEFAULT_UPDATE_REPO).strip().strip("/")
-        if "/" in repo:
-            owner, repo_name = repo.split("/", 1)
-            base_url = f"https://{owner.lower()}.github.io/{repo_name}/mobile.html"
-        else:
-            base_url = "https://gintokiollos.github.io/AIWORK/mobile.html"
-        url = f"{base_url}#{frag}"
+        url = build_mobile_bind_url(cfg)
         QApplication.clipboard().setText(url)
-        self.status_message.emit("已複製 4G/5G MQTT 手機直連網址（傳給員工點開即自動綁定）！")
+        self.status_message.emit("已複製員工直連網址（傳給員工點開即自動綁定公司）！")
 
     def on_config_changed(self) -> None:
         self._refresh_sync_badge()

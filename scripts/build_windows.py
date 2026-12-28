@@ -111,6 +111,8 @@ def main() -> int:
         "certifi",
         "--hidden-import",
         "paho.mqtt.client",
+        "--hidden-import",
+        "segno",
         "--collect-data",
         "certifi",
         "--collect-data",

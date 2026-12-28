@@ -101,7 +101,7 @@ class AppConfig:
 
     @property
     def is_mqtt_configured(self) -> bool:
-        return bool((self.mqtt_broker_host or "").strip())
+        return bool((self.company_bind_code or "AIWORK88").strip())
 
     def get_enabled_module_keys(self) -> set[str]:
         """Return active module keys based on selected industry template (always includes 'home')."""

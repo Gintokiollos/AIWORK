@@ -179,8 +179,8 @@ def test_mqtt_oversized_photo_rejected_and_field_report_multi_photo(tmp_path: Pa
 
     # needs_reconnect detects bind_code or broker change when connected
     cli._connected = True
-    cli._subscribed_prefix = "aiwork/ENG01"
-    cli._connected_host = "b1.emqxsl.com"
+    cli._subscribed_prefix = cli.topic_prefix
+    cli._connected_host = cli.effective_host
     assert cli.needs_reconnect() is False
     cfg.company_bind_code = "ENG02"
     assert cli.needs_reconnect() is True
@@ -228,11 +228,28 @@ def test_field_dispatch_view_multi_photo_gallery_dialog(tmp_path: Path):
         assert "第 3 / 3 張" in dlg._lbl_info.text()
         dlg.close()
 
-        # Dynamic mobile URL must follow cfg.update_repo
+        # Dynamic mobile URL must follow cfg.update_repo (short #c= when zero-config, #q= when private broker)
+        view._on_copy_mqtt_mobile_url()
+        assert QApplication.clipboard().text() == "https://alice.github.io/MyAIWORK/mobile.html#c=CLN10"
         cfg.mqtt_broker_host = "broker.example.com"
         view._on_copy_mqtt_mobile_url()
-        assert QApplication.clipboard().text().startswith("https://alice.github.io/MyAIWORK/mobile.html#")
+        assert QApplication.clipboard().text().startswith("https://alice.github.io/MyAIWORK/mobile.html#q=")
     finally:
         view.stop_mqtt_sync()
         view.close()
         app.processEvents()
+
+
+def test_qr_code_generation_and_no_mqtt_fields_in_mobile_html():
+    from core.mqtt_sync import build_mobile_bind_url, make_bind_qr_png
+
+    cfg = AppConfig(company_name="澳門清潔", company_bind_code="CLEAN88", update_repo="Gintokiollos/AIWORK")
+    url = build_mobile_bind_url(cfg)
+    assert url == "https://gintokiollos.github.io/AIWORK/mobile.html#c=CLEAN88"
+    png_bytes = make_bind_qr_png(url)
+    assert png_bytes[:8] == b"\x89PNG\r\n\x1a\n"
+    assert len(png_bytes) > 200
+
+    html_src = (Path(__file__).resolve().parent.parent / "docs" / "mobile.html").read_text(encoding="utf-8")
+    for forbidden in ("mqttHost", "mqttPort", "mqttUser", "mqttPass", "WSS Port", "MQTT 密碼"):
+        assert forbidden not in html_src, f"Mobile HTML should not expose {forbidden} to cleaners"
