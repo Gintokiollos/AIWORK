@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import gzip
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+import pytest
 from openpyxl import load_workbook
 from PySide6.QtWidgets import QApplication
 
 from core.config import AppConfig
 from core.llm_adapter import LLMAdapter
-from services.keyword_report import KeywordReportResult, KeywordReportService
+from services.keyword_report import KeywordReportResult, KeywordReportService, _fetch_source_excerpt
 from ui.views.keyword_report_view import _ConciseReportDialog
 
 
@@ -131,3 +135,81 @@ def test_offline_fallback_concise_report_and_preview_dialog(tmp_path: Path) -> N
     assert "核心結論" in dlg.viewer.toPlainText()
     dlg.close()
     app.processEvents()
+
+
+def test_fetch_source_excerpt_handles_chinese_url_gzip_script_stripping_and_binary() -> None:
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            if "pdf" in self.path:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/pdf")
+                self.end_headers()
+                self.wfile.write(b"%PDF-1.7 binary")
+                return
+            html_body = (
+                "<html><head><script>alert('bad')</script><style>body{color:red}</style></head>"
+                "<body><h1>澳門公共工程標書</h1><p>預算金額 MOP 2,300,000，截標日期 2027-02-01。</p></body></html>"
+            ).encode("utf-8")
+            if "gzip" in self.path:
+                gz = gzip.compress(html_body)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Encoding", "gzip")
+                self.end_headers()
+                self.wfile.write(gz)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(html_body)
+
+        def log_message(self, *_args):
+            return
+
+    srv = HTTPServer(("127.0.0.1", 0), Handler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        # 1. Non-ASCII Chinese path + script/style stripping
+        txt_zh = _fetch_source_excerpt(f"http://127.0.0.1:{port}/招標公告/2026機電")
+        assert "澳門公共工程標書" in txt_zh
+        assert "MOP 2,300,000" in txt_zh
+        assert "alert" not in txt_zh
+        assert "color:red" not in txt_zh
+
+        # 2. Gzip-compressed HTML response
+        txt_gz = _fetch_source_excerpt(f"http://127.0.0.1:{port}/gzip-page")
+        assert "MOP 2,300,000" in txt_gz
+
+        # 3. Binary PDF skipped cleanly
+        assert _fetch_source_excerpt(f"http://127.0.0.1:{port}/file.pdf") == ""
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_synthesize_concise_report_respects_cancel_check_before_llm() -> None:
+    llm_called = {"count": 0}
+    cancelled = {"flag": False}
+
+    def fake_fetcher(_url: str) -> str:
+        cancelled["flag"] = True  # User clicks cancel while sources are being fetched
+        return "部分來源內文"
+
+    def fake_llm(_sys: str, _usr: str) -> str:
+        llm_called["count"] += 1
+        return "should not run"
+
+    llm = LLMAdapter(AppConfig(ai_mode="mock"), raw_caller=fake_llm)
+    svc = KeywordReportService(llm=llm)
+    rep = _sample_web_report()
+
+    with pytest.raises(InterruptedError):
+        svc.synthesize_concise_report(
+            rep,
+            fetch_source_pages=True,
+            page_fetcher=fake_fetcher,
+            cancel_check=lambda: cancelled["flag"],
+        )
+    assert llm_called["count"] == 0

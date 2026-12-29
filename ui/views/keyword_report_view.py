@@ -53,7 +53,6 @@ from ui.widgets.common import (
     configure_accessible_table,
     create_step_guide,
     reveal_in_file_manager,
-    show_export_success_dialog,
     show_friendly_error,
 )
 
@@ -831,16 +830,23 @@ class KeywordReportView(BaseModuleView):
             self.emit_count_summary(f"外網整理：{rep.matched_rows} 篇（{len(rep.by_region)} 個來源）")
             if getattr(self, "_pending_auto_digest", False):
                 self._pending_auto_digest = False
-                try:
-                    res = self.service.push_report_digest(rep)
-                    self._last_output_path = Path(res.digest_html_path) if res.digest_html_path else None
-                    self.status_message.emit(f"每日定時巡查完成！已自動產出《每日簡報》：{Path(res.digest_html_path).name}")
-                except Exception as exc:
-                    self.status_message.emit(f"每日定時簡報輸出失敗：{exc}")
+                self.run_in_background(
+                    self.service.push_report_digest,
+                    rep,
+                    on_success=self._on_auto_digest_done,
+                    on_error=lambda err: self.status_message.emit(f"每日定時簡報輸出失敗：{err}"),
+                )
         else:
             self._pending_auto_digest = False
             self.status_message.emit(f"本地搜查完成：共命中 {rep.matched_rows} 筆，金額總計 {rep.amount_sum:,.2f}。")
             self.emit_count_summary(f"命中紀錄：{rep.matched_rows} / {rep.total_raw_rows} 筆")
+
+    def _on_auto_digest_done(self, res: PushResult) -> None:
+        self._last_output_path = Path(res.digest_html_path) if res.digest_html_path else None
+        if self.current_report and self.current_report.ai_executive_report:
+            self.summary_view.setMarkdown(self.current_report.ai_executive_report)
+        name = Path(res.digest_html_path).name if res.digest_html_path else ""
+        self.status_message.emit(f"每日定時巡查完成！已自動產出《每日簡報》：{name}")
 
     def _on_record_selected(self, row: int, _c: int, _pr: int, _pc: int) -> None:
         if not self.current_report or row < 0 or row >= self.records_table.rowCount():

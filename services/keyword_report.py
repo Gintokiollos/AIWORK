@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import html as html_lib
 import io
 import re
@@ -11,6 +12,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import numpy as np
 import pandas as pd
@@ -34,6 +36,15 @@ _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _MULTI_WS_RE = re.compile(r"\s+")
 
 
+def _encode_ascii_url(url: str) -> str:
+    """Percent-encode non-ASCII characters in URL path/query/fragment for urllib compatibility."""
+    parts = urlsplit(url)
+    path = quote(parts.path or "", safe="/:@!$&'()*+,;=-._~%")
+    query = quote(parts.query or "", safe="=&/:@!$'*+,;?-._~%")
+    frag = quote(parts.fragment or "", safe="-._~%")
+    return urlunsplit((parts.scheme, parts.netloc, path, query, frag))
+
+
 def _fetch_source_excerpt(url: str, timeout: float = 4.5, max_chars: int = 1200) -> str:
     """Safely fetch and extract plain-text body excerpt from a public web source URL."""
     clean_url = (url or "").strip()
@@ -41,7 +52,7 @@ def _fetch_source_excerpt(url: str, timeout: float = 4.5, max_chars: int = 1200)
         return ""
     try:
         req = urllib.request.Request(
-            clean_url,
+            _encode_ascii_url(clean_url),
             headers={
                 "User-Agent": (
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -49,13 +60,23 @@ def _fetch_source_excerpt(url: str, timeout: float = 4.5, max_chars: int = 1200)
                 ),
                 "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
                 "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.7",
+                "Accept-Encoding": "identity",
             },
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
+            final_url = resp.geturl()
+            if final_url and not is_safe_http_url(final_url):
+                return ""
             ctype = (resp.headers.get("Content-Type") or "").lower()
             if ctype and not any(t in ctype for t in ("text/", "html", "xml", "json")):
                 return ""
             raw = resp.read(180_000)
+            cenc = (resp.headers.get("Content-Encoding") or "").lower()
+            if "gzip" in cenc or raw[:2] == b"\x1f\x8b":
+                try:
+                    raw = gzip.decompress(raw)
+                except Exception:
+                    return ""
         text = ""
         for enc in ("utf-8", "utf-8-sig", "cp950", "gb18030"):
             try:
@@ -713,8 +734,11 @@ class KeywordReportService:
         max_pages: int = 5,
         page_fetcher: Optional[Callable[[str], str]] = None,
         progress_cb: Optional[Callable[[int, int, str], None]] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
     ) -> str:
         """Read top source contents and synthesize a concise executive report via AI (with deterministic fallback)."""
+        if cancel_check and cancel_check():
+            raise InterruptedError("使用者已取消精簡報告整理")
         if progress_cb:
             progress_cb(1, 3, "正在讀取來源內容重點…")
 
@@ -759,6 +783,8 @@ class KeywordReportService:
                             except Exception:
                                 pass
 
+            if cancel_check and cancel_check():
+                raise InterruptedError("使用者已取消精簡報告整理")
             if progress_cb:
                 progress_cb(2, 3, "AI 正在深度理解來源並撰寫精簡報告…")
 
@@ -840,6 +866,8 @@ class KeywordReportService:
             report.ai_executive_report = fallback
             return fallback
 
+        if cancel_check and cancel_check():
+            raise InterruptedError("使用者已取消精簡報告整理")
         # Local CSV/Excel mode
         if progress_cb:
             progress_cb(2, 3, "AI 正在整理本地數據精簡報告…")
@@ -889,6 +917,7 @@ class KeywordReportService:
                 report,
                 fetch_source_pages=fetch_source_pages,
                 progress_cb=progress_cb,
+                cancel_check=cancel_check,
             )
         if progress_cb:
             progress_cb(3, 3, "正在產出網頁版精簡報告與 Excel 報表…")
@@ -1006,6 +1035,7 @@ class KeywordReportService:
                 report,
                 fetch_source_pages=fetch_source_pages,
                 progress_cb=progress_cb,
+                cancel_check=cancel_check,
             )
         if progress_cb:
             progress_cb(3, 3, "正在產生與推送精簡簡報…")
