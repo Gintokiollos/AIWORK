@@ -38,6 +38,7 @@ from services.doc_organizer import (
 )
 from ui.views.base_view import BaseModuleView
 from ui.widgets.common import (
+    CollapsibleSection,
     DropFileListWidget,
     FlowLayout,
     configure_accessible_table,
@@ -68,20 +69,43 @@ class DocOrganizerView(BaseModuleView):
             )
         )
 
-        # ---- AI Conversational File-Tool Command Bar ----
+        # ---- Primary AI Conversational File-Tool Bar (Single Clean Row) ----
         nl_bar = QHBoxLayout()
         nl_bar.setSpacing(8)
+        self.btn_import = QPushButton("匯入檔案…")
+        self.btn_import.clicked.connect(self.on_import_action)
         self.nl_cmd_edit = QLineEdit()
-        self.nl_cmd_edit.setPlaceholderText("💬 輸入歸檔需求（例如：把所有報價 PDF 移到 2026報價、把含皇朝的文件複製到 皇朝專案、按公司歸類）")
+        self.nl_cmd_edit.setPlaceholderText("💬 輸入歸檔需求（例如：把所有報價 PDF 移到 2026報價、按公司名稱全部歸類）")
         self.nl_cmd_edit.returnPressed.connect(self._on_run_nl_command)
         self.btn_nl_run = QPushButton("AI 執行歸檔工具")
         self.btn_nl_run.setProperty("teal", True)
         self.btn_nl_run.clicked.connect(self._on_run_nl_command)
+        nl_bar.addWidget(self.btn_import, 0)
         nl_bar.addWidget(self.nl_cmd_edit, 1)
         nl_bar.addWidget(self.btn_nl_run, 0)
         root.addLayout(nl_bar)
 
-        # ---- Top Bar 1: Folder Routing Mode & Target Folder (responsive wrap) ----
+        # Quick one-click archive chips
+        doc_chips = QHBoxLayout()
+        doc_chips.setSpacing(6)
+        lbl_dc = QLabel("常用指令：")
+        lbl_dc.setStyleSheet("color: #64748B; font-size: 8.5pt;")
+        doc_chips.addWidget(lbl_dc)
+        for d_lbl, d_cmd in [
+            ("按公司自動歸類", "按公司名稱全部歸類"),
+            ("按文件類型歸類", "按文件類型全部歸類"),
+            ("PDF 集中歸檔", "把所有 PDF 複製到 PDF歸檔"),
+        ]:
+            b = QPushButton(d_lbl)
+            b.setProperty("ghost", True)
+            b.setStyleSheet("font-size: 8.5pt; padding: 3px 10px; border-radius: 999px;")
+            b.clicked.connect(lambda _c=False, cmd=d_cmd: (self.nl_cmd_edit.setText(cmd), self._on_run_nl_command()))
+            doc_chips.addWidget(b)
+        doc_chips.addStretch()
+        root.addLayout(doc_chips)
+
+        # ---- Advanced Manual Routing & Batch Controls (Collapsed by Default for Clean UI) ----
+        self.adv_section = CollapsibleSection("進階歸檔規則與手動批次拆解", expanded=False)
         top_bar1 = FlowLayout(h_spacing=8, v_spacing=6)
         top_bar1.addWidget(QLabel("分資料夾方式："))
         self.folder_mode_combo = QComboBox()
@@ -105,27 +129,24 @@ class DocOrganizerView(BaseModuleView):
         btn_pick_target = QPushButton("選擇資料夾…")
         btn_pick_target.clicked.connect(self._on_pick_archive_root)
         top_bar1.addWidget(btn_pick_target)
-        root.addLayout(top_bar1)
+        self.adv_section.content_layout.addLayout(top_bar1)
 
-        # ---- Top Bar 2: Document Types & Primary Actions (responsive wrap) ----
         top_bar2 = FlowLayout(h_spacing=8, v_spacing=6)
         top_bar2.addWidget(QLabel("文件類型標籤："))
         self.categories_edit = QLineEdit(", ".join(DEFAULT_CATEGORIES))
         self.categories_edit.setMinimumWidth(240)
         top_bar2.addWidget(self.categories_edit)
 
-        self.btn_import = QPushButton("匯入檔案…")
-        self.btn_import.clicked.connect(self.on_import_action)
         self.btn_analyze = QPushButton("開始拆解並辨識公司")
         self.btn_analyze.setProperty("primary", True)
         self.btn_analyze.clicked.connect(self.on_run_action)
         self.btn_archive = QPushButton("複製歸檔並匯出清單（不動原檔）")
         self.btn_archive.setToolTip("僅將勾選檔案複製到對應公司資料夾，絕不刪除或修改原本檔案；重名自動加序號")
         self.btn_archive.clicked.connect(self.on_export_action)
-        top_bar2.addWidget(self.btn_import)
         top_bar2.addWidget(self.btn_analyze)
         top_bar2.addWidget(self.btn_archive)
-        root.addLayout(top_bar2)
+        self.adv_section.content_layout.addLayout(top_bar2)
+        root.addWidget(self.adv_section)
 
         # ---- 3-Pane QSplitter ----
         self.splitter = QSplitter(Qt.Orientation.Horizontal)

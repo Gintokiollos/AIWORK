@@ -67,6 +67,7 @@ from ui.views.knowledge_base_view import KnowledgeBaseView
 from ui.views.quote_generator_view import QuoteGeneratorView
 from ui.views.task_log_view import TaskLogView
 from ui.views.video_studio_view import VideoStudioView
+from ui.widgets.quick_setup_dialog import QuickSetupDialog
 from ui.widgets.settings_dialog import SettingsDialog, wait_for_orphan_probe_workers
 from ui.workers import TaskWorker
 
@@ -281,6 +282,7 @@ class MainWindow(QMainWindow):
 
         self.sidebar.currentRowChanged.connect(self._on_sidebar_changed)
         self.home_view.navigate_to.connect(self.navigate_to_module)
+        self.home_view.open_quick_setup.connect(self.open_quick_setup_wizard)
         sb_lay.addWidget(self.sidebar, 1)
 
         # ---- Quick Industry Template Switcher at bottom of Sidebar ----
@@ -342,6 +344,12 @@ class MainWindow(QMainWindow):
         self.btn_tb_folder.setToolTip("打開檔案總管檢視所有匯出成品")
         self.btn_tb_folder.clicked.connect(self._open_exports_folder)
 
+        self.btn_tb_quick_setup = QPushButton("快速設定")
+        self.btn_tb_quick_setup.setProperty("teal", True)
+        self.btn_tb_quick_setup.setToolTip("30 秒選擇公司類型並設定 AI 金鑰（自動隱藏不需要的功能）")
+        self.btn_tb_quick_setup.clicked.connect(self.open_quick_setup_wizard)
+        self.btn_tb_quick_setup.setVisible(not bool((self.config.llm_api_key or "").strip()))
+
         self.btn_tb_settings = QPushButton("系統設定")
         self.btn_tb_settings.setProperty("ghost", True)
         self.btn_tb_settings.setToolTip("公司抬頭、幣別、匯率、推送及 AI 連線設定（字體與主題可由「檢視」選單調整）")
@@ -350,6 +358,7 @@ class MainWindow(QMainWindow):
         for b in (
             self.btn_tb_update,
             self.btn_tb_stop,
+            self.btn_tb_quick_setup,
             self.btn_tb_folder,
             self.btn_tb_settings,
         ):
@@ -620,6 +629,32 @@ class MainWindow(QMainWindow):
 
     def _open_exports_folder(self) -> None:
         self.current_view().open_output_folder(get_exports_dir())
+
+    def open_quick_setup_wizard(self) -> None:
+        dlg = QuickSetupDialog(self.config, parent=self)
+        if dlg.exec():
+            self.config = dlg.apply_to_config()
+            self.config.save_to_env()
+            self.llm = LLMAdapter(self.config)
+            self.llm.set_habit_context_provider(self.memory_service.build_habit_prompt_block)
+            for svc in (
+                self.doc_service,
+                self.kb_service,
+                self.report_service,
+                self.quote_service,
+                self.image_service,
+                self.video_service,
+                self.hr_service,
+                self.inventory_service,
+                self.memory_service,
+            ):
+                svc.llm = self.llm
+            self._apply_industry_profile(save_env=False)
+            if hasattr(self, "btn_tb_quick_setup"):
+                self.btn_tb_quick_setup.setVisible(not bool((self.config.llm_api_key or "").strip()))
+            self._refresh_mode_indicator()
+            self.home_view.on_refresh()
+            self._set_task_status("快速設定已完成！已套用貴司行業模版並加密保存設定。")
 
     def open_settings_dialog(self) -> None:
         prev_repo = self.config.update_repo

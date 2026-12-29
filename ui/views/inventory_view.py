@@ -67,6 +67,25 @@ class InventoryView(BaseModuleView):
         chat_row.addWidget(self.btn_submit, 0)
         root.addLayout(chat_row)
 
+        # Quick one-click example chips so cleaners/supervisors learn phrasing in 1 second
+        inv_chips = QHBoxLayout()
+        inv_chips.setSpacing(6)
+        lbl_ic = QLabel("範例句型：")
+        lbl_ic.setStyleSheet("color: #64748B; font-size: 8.5pt;")
+        inv_chips.addWidget(lbl_ic)
+        for c_lbl, c_txt in [
+            ("+ 進貨入庫", "剛進貨 20 瓶漂白水、10 支拖把放總倉"),
+            ("- 現場領用", "皇朝廣場領用 5 瓶漂白水"),
+            ("盤點餘量", "盤點拖把剩 4 支"),
+        ]:
+            b = QPushButton(c_lbl)
+            b.setProperty("ghost", True)
+            b.setStyleSheet("font-size: 8.5pt; padding: 3px 10px; border-radius: 999px;")
+            b.clicked.connect(lambda _c=False, t=c_txt: (self.dialogue_edit.setText(t), self.dialogue_edit.setFocus()))
+            inv_chips.addWidget(b)
+        inv_chips.addStretch()
+        root.addLayout(inv_chips)
+
         # ---- Secondary Action Bar ----
         bar = FlowLayout(h_spacing=8, v_spacing=6)
         self.search_edit = QLineEdit()

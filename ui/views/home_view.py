@@ -119,6 +119,7 @@ class HomeView(BaseModuleView):
     """Clean single-screen start dashboard: live KPIs, daily alerts, and template-aware quick cards."""
 
     navigate_to = Signal(int)  # module stack index
+    open_quick_setup = Signal()
 
     def __init__(
         self,
@@ -164,6 +165,12 @@ class HomeView(BaseModuleView):
         h_lay.addLayout(hero_txt, 1)
 
         self._hero_target_stack: int = 1
+        btn_wizard = QPushButton("30 秒新手設定")
+        btn_wizard.setProperty("ghost", True)
+        btn_wizard.setToolTip("一鍵選公司類型隱藏多餘模組，並快速貼上公司 API Key")
+        btn_wizard.clicked.connect(self.open_quick_setup.emit)
+        h_lay.addWidget(btn_wizard)
+
         self.hero_cta = QPushButton("開始報價方案 →")
         self.hero_cta.setProperty("primary", True)
         self.hero_cta.clicked.connect(lambda: self.navigate_to.emit(self._hero_target_stack))
@@ -232,6 +239,25 @@ class HomeView(BaseModuleView):
         ask_row.addWidget(self.mem_ask_edit, 1)
         ask_row.addWidget(self.btn_mem_ask, 0)
         m_lay.addLayout(ask_row)
+
+        # Quick one-click prompt chips so beginners never face a blank box
+        chips_row = QHBoxLayout()
+        chips_row.setSpacing(6)
+        chip_lbl = QLabel("一鍵試用：")
+        chip_lbl.setStyleSheet("color: #64748B; font-size: 8.5pt;")
+        chips_row.addWidget(chip_lbl)
+        for c_title, c_prompt in [
+            ("查低庫存物資", "目前有哪些清潔物資庫存偏低需要補貨？"),
+            ("查待驗收派班", "目前有幾筆外勤派班待主管驗收？"),
+            ("教 AI 報價習慣", "記住：以後報價摘要一律用三點條列"),
+        ]:
+            cb = QPushButton(c_title)
+            cb.setProperty("ghost", True)
+            cb.setStyleSheet("font-size: 8.5pt; padding: 3px 10px; border-radius: 999px;")
+            cb.clicked.connect(lambda _c=False, p=c_prompt: (self.mem_ask_edit.setText(p), self._on_ask_workspace()))
+            chips_row.addWidget(cb)
+        chips_row.addStretch()
+        m_lay.addLayout(chips_row)
 
         self.lbl_mem_answer = QLabel("")
         self.lbl_mem_answer.setTextFormat(Qt.TextFormat.MarkdownText)
