@@ -221,6 +221,7 @@ class WorkbenchDB:
                     min_stock REAL DEFAULT 5,
                     location TEXT DEFAULT '總倉',
                     last_note TEXT DEFAULT '',
+                    photo_paths TEXT DEFAULT '',
                     updated_at TEXT NOT NULL
                 );
 
@@ -232,6 +233,7 @@ class WorkbenchDB:
                     delta REAL NOT NULL,
                     after_qty REAL NOT NULL,
                     note TEXT DEFAULT '',
+                    photo_paths TEXT DEFAULT '',
                     created_at TEXT NOT NULL
                 );
 
@@ -262,6 +264,12 @@ class WorkbenchDB:
                 conn.execute("ALTER TABLE products ADD COLUMN currency TEXT DEFAULT ''")
             if "cost_price" not in p_cols:
                 conn.execute("ALTER TABLE products ADD COLUMN cost_price REAL DEFAULT 0")
+            inv_cols = [r["name"] for r in conn.execute("PRAGMA table_info(inventory_items)").fetchall()]
+            if "photo_paths" not in inv_cols:
+                conn.execute("ALTER TABLE inventory_items ADD COLUMN photo_paths TEXT DEFAULT ''")
+            inv_log_cols = [r["name"] for r in conn.execute("PRAGMA table_info(inventory_logs)").fetchall()]
+            if "photo_paths" not in inv_log_cols:
+                conn.execute("ALTER TABLE inventory_logs ADD COLUMN photo_paths TEXT DEFAULT ''")
 
     # ---- Products ----
     def upsert_products(self, products: Iterable[Dict[str, Any]]) -> int:
@@ -978,6 +986,64 @@ class WorkbenchDB:
     def delete_inventory_item(self, item_id: int) -> None:
         with self.connect() as conn:
             conn.execute("DELETE FROM inventory_items WHERE item_id = ?", (int(item_id),))
+
+    def attach_inventory_photos(
+        self,
+        item_id: int,
+        new_paths: List[str],
+        note: str = "",
+    ) -> Dict[str, Any]:
+        """Append permanent photo paths to an inventory item and record an audit log entry."""
+        clean_new = [str(p).strip() for p in new_paths if str(p).strip()]
+        if not clean_new:
+            raise ValueError("未提供有效照片路徑")
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM inventory_items WHERE item_id = ?", (int(item_id),)
+            ).fetchone()
+            if not row:
+                raise ValueError(f"找不到物資編號 #{item_id}")
+            existing: List[str] = []
+            raw_existing = str(row["photo_paths"] or "").strip()
+            if raw_existing:
+                try:
+                    parsed = json.loads(raw_existing)
+                    if isinstance(parsed, list):
+                        existing = [str(x) for x in parsed if str(x).strip()]
+                except Exception:
+                    existing = [raw_existing]
+            merged = list(existing)
+            for p in clean_new:
+                if p not in merged:
+                    merged.append(p)
+            conn.execute(
+                """
+                UPDATE inventory_items
+                SET photo_paths = ?, last_note = CASE WHEN ? != '' THEN ? ELSE last_note END, updated_at = ?
+                WHERE item_id = ?
+                """,
+                (json.dumps(merged, ensure_ascii=False), note.strip(), note.strip(), now, int(item_id)),
+            )
+            conn.execute(
+                """
+                INSERT INTO inventory_logs (item_id, item_name, action, delta, after_qty, note, photo_paths, created_at)
+                VALUES (?, ?, ?, 0, ?, ?, ?, ?)
+                """,
+                (
+                    int(item_id),
+                    str(row["name"]),
+                    f"照片留痕 (+{len(clean_new)}張)",
+                    float(row["quantity"] or 0.0),
+                    note.strip() or f"匯入 {len(clean_new)} 張庫存留痕照片",
+                    json.dumps(clean_new, ensure_ascii=False),
+                    now,
+                ),
+            )
+            saved = conn.execute(
+                "SELECT * FROM inventory_items WHERE item_id = ?", (int(item_id),)
+            ).fetchone()
+            return dict(saved)
 
     # ------------------------------------------------------------------
     # Cross-Module Workspace Memory (Self-Learning)

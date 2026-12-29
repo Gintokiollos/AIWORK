@@ -13,6 +13,8 @@ from __future__ import annotations
 import csv
 import json
 import re
+import shutil
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -164,6 +166,59 @@ class InventoryService:
         p.parent.mkdir(parents=True, exist_ok=True)
         return p
 
+    @property
+    def photos_dir(self) -> Path:
+        p = self.csv_path.parent / "photos"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @staticmethod
+    def get_item_photos(item: Dict[str, Any]) -> List[str]:
+        raw = str(item.get("photo_paths") or "").strip()
+        if not raw:
+            return []
+        try:
+            arr = json.loads(raw)
+            if isinstance(arr, list):
+                return [str(x) for x in arr if str(x).strip()]
+        except Exception:
+            pass
+        return [raw]
+
+    def attach_photos(
+        self,
+        item_id: int,
+        src_paths: List[Path | str],
+        note: str = "",
+    ) -> Tuple[Dict[str, Any], Path]:
+        """Copy selected photos into permanent data/inventory/photos/ archive and bind to item."""
+        archived: List[str] = []
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        for idx, raw_p in enumerate(src_paths, start=1):
+            src = Path(raw_p)
+            if not src.exists() or not src.is_file():
+                continue
+            ext = src.suffix.lower() if src.suffix else ".jpg"
+            dst = self.photos_dir / f"inv_{item_id}_{stamp}_{idx}{ext}"
+            seq = 1
+            while dst.exists():
+                dst = self.photos_dir / f"inv_{item_id}_{stamp}_{idx}_{seq}{ext}"
+                seq += 1
+            shutil.copy2(src, dst)
+            archived.append(str(dst.resolve()))
+        if not archived:
+            raise ValueError("所選圖片檔案不存在或無法讀取。")
+        saved = self.db.attach_inventory_photos(item_id, archived, note=note)
+        csv_p = self.sync_csv()
+        self.db.log_task(
+            "物資清點庫存",
+            f"物資留痕拍照：{saved['name']} (+{len(archived)} 張)",
+            "完成",
+            note or f"已永久留存 {len(archived)} 張庫存現場／單據照片",
+            archived[0],
+        )
+        return saved, csv_p
+
     def list_items(self) -> List[Dict[str, Any]]:
         return self.db.list_inventory_items()
 
@@ -183,13 +238,15 @@ class InventoryService:
         items = self.list_items()
         with target.open("w", encoding="utf-8-sig", newline="") as f:
             writer = csv.writer(f)
-            writer.writerow(["物資編號", "品名", "分類", "現有庫存", "單位", "安全庫存", "庫存狀態", "存放位置", "最近備註", "更新時間"])
+            writer.writerow(["物資編號", "品名", "分類", "現有庫存", "單位", "安全庫存", "庫存狀態", "存放位置", "留痕照片", "最近備註", "更新時間"])
             for it in items:
                 qty = float(it.get("quantity") or 0)
                 min_s = float(it.get("min_stock") or 5)
                 status = "庫存偏低" if qty <= min_s else "正常"
                 qty_txt = f"{qty:g}"
                 min_txt = f"{min_s:g}"
+                photos = self.get_item_photos(it)
+                photo_col = f"{len(photos)} 張 ({'; '.join(Path(p).name for p in photos[-3:])})" if photos else "無"
                 writer.writerow([
                     it.get("item_id", ""),
                     sanitize_csv_cell(str(it.get("name") or "")),
@@ -199,6 +256,7 @@ class InventoryService:
                     min_txt,
                     status,
                     sanitize_csv_cell(str(it.get("location") or "")),
+                    sanitize_csv_cell(photo_col),
                     sanitize_csv_cell(str(it.get("last_note") or "")),
                     sanitize_csv_cell(str(it.get("updated_at") or "")),
                 ])
@@ -248,8 +306,12 @@ class InventoryService:
         except Exception:
             return []
 
-    def process_dialogue(self, text: str) -> Tuple[List[Dict[str, Any]], Path, str]:
-        """Parse natural-language inventory message, update SQLite, and auto-sync CSV."""
+    def process_dialogue(
+        self,
+        text: str,
+        photo_paths: Optional[List[Path | str]] = None,
+    ) -> Tuple[List[Dict[str, Any]], Path, str]:
+        """Parse natural-language inventory message, update SQLite, archive optional proof photos, and sync CSV."""
         entries = self._parse_with_llm(text) or parse_inventory_dialogue_deterministic(text)
         if not entries:
             return [], self.sync_csv(), "未能從輸入中辨識出物資與數量，請試著寫例如：「進貨 20 瓶漂白水、10 支拖把放總倉」。"
@@ -303,9 +365,22 @@ class InventoryService:
             except Exception:
                 pass
 
+        if photo_paths:
+            for idx_u, saved_it in enumerate(updated):
+                try:
+                    saved_with_p, _ = self.attach_photos(
+                        int(saved_it["item_id"]),
+                        list(photo_paths),
+                        note=f"隨對話入庫留痕：{text.strip()[:50]}",
+                    )
+                    updated[idx_u] = saved_with_p
+                except Exception:
+                    pass
+
         csv_p = self.sync_csv()
-        self.db.log_task("物資清點庫存", f"對話更新 {len(updated)} 項物資", "完成", "；".join(summary_parts), str(csv_p))
-        return updated, csv_p, f"已自動處理 {len(updated)} 項並同步 CSV：" + "、".join(summary_parts)
+        photo_note = f"（已永久留存 {len(photo_paths)} 張照片）" if photo_paths else ""
+        self.db.log_task("物資清點庫存", f"對話更新 {len(updated)} 項物資", "完成", "；".join(summary_parts) + photo_note, str(csv_p))
+        return updated, csv_p, f"已自動處理 {len(updated)} 項並同步 CSV{photo_note}：" + "、".join(summary_parts)
 
     def load_sample_data(self) -> Path:
         samples = [
