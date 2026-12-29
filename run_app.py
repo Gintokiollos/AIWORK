@@ -34,7 +34,7 @@ def main() -> int:
 
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
-    app.setApplicationName("企業多模態 AI 桌面工作台")
+    app.setApplicationName("中小企 AI 工作台")
     apply_app_theme(app, dark=False, font_pt=DEFAULT_FONT_PT)
 
     start_minimized = "--minimized" in sys.argv

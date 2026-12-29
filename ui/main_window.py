@@ -104,7 +104,7 @@ class MainWindow(QMainWindow):
         self._force_quit: bool = False
         self._tray_hint_shown: bool = False
 
-        self.setWindowTitle("企業 AI 辦公工作台 — AI Workbench Studio")
+        self.setWindowTitle("中小企 AI 工作台 — 三三德久 TRIO TECH.AI")
         self.setWindowIcon(make_icon("brand", size=28))
         self.resize(1380, 840)
         self.setMinimumSize(1024, 680)
@@ -248,14 +248,19 @@ class MainWindow(QMainWindow):
         sb_lay.setSpacing(6)
 
         brand_col = QVBoxLayout()
-        brand_col.setContentsMargins(14, 6, 14, 8)
-        brand_col.setSpacing(3)
+        brand_col.setContentsMargins(16, 8, 16, 10)
+        brand_col.setSpacing(6)
         self.brand_logo_lbl = QLabel()
-        self.brand_logo_lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.brand_logo_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         brand_col.addWidget(self.brand_logo_lbl)
-        b_sub = QLabel(f"企業 AI 工作台 · v{APP_VERSION}")
+        b_sub = QLabel(f"中小企 AI 工作台 · v{APP_VERSION}")
         b_sub.setObjectName("BrandSub")
+        b_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         brand_col.addWidget(b_sub)
+        brand_div = QFrame()
+        brand_div.setFrameShape(QFrame.Shape.HLine)
+        brand_div.setStyleSheet("color: rgba(101, 163, 13, 0.25); max-height: 1px;")
+        brand_col.addWidget(brand_div)
         sb_lay.addLayout(brand_col)
 
         self.sidebar = QListWidget()
@@ -463,7 +468,7 @@ class MainWindow(QMainWindow):
         self.act_check_update.triggered.connect(lambda: self.check_for_updates(silent=False))
         m_help.addAction(self.act_check_update)
         m_help.addSeparator()
-        act_about = QAction("關於企業 AI 辦公工作台", self)
+        act_about = QAction("關於中小企 AI 工作台", self)
         act_about.triggered.connect(self._show_about)
         m_help.addAction(act_about)
 
@@ -617,7 +622,7 @@ class MainWindow(QMainWindow):
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
         tray = QSystemTrayIcon(make_icon("brand", size=32), self)
-        tray.setToolTip("AIWORK 企業 AI 工作台（背景運作中）")
+        tray.setToolTip("三三德久 中小企 AI 工作台（背景運作中）")
         menu = QMenu(self)
         act_show = QAction("開啟 AIWORK 主視窗", self)
         act_show.triggered.connect(self.show_from_tray)
@@ -851,7 +856,7 @@ class MainWindow(QMainWindow):
         if isinstance(app, QApplication):
             apply_app_theme(app, dark=self._dark_mode, font_pt=self._font_pt)
         if hasattr(self, "brand_logo_lbl"):
-            pm = load_brand_logo_pixmap(dark=self._dark_mode, max_width=184)
+            pm = load_brand_logo_pixmap(dark=self._dark_mode, max_width=176)
             if pm is not None:
                 pm.setDevicePixelRatio(2.0)
                 self.brand_logo_lbl.setPixmap(pm)
@@ -1066,7 +1071,7 @@ class MainWindow(QMainWindow):
     def _show_about(self) -> None:
         QMessageBox.information(
             self,
-            f"30 秒上手指南 — 企業 AI 辦公工作台 (v{APP_VERSION})",
+            f"30 秒上手指南 — 中小企 AI 工作台 (v{APP_VERSION})",
             f"版本：v{APP_VERSION}（遠端更新倉庫：{self.config.update_repo}）\n\n"
             "歡迎使用！無需懂 AI 指令即可完成企業自動化日常任務：\n\n"
             "【核心業務模組】\n"

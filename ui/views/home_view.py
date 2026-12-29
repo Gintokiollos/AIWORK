@@ -130,7 +130,7 @@ class HomeView(BaseModuleView):
         super().__init__(parent)
         self.db = db
         self.memory_service = memory_service
-        self._last_count_summary = "企業 AI 辦公工作台"
+        self._last_count_summary = "中小企 AI 工作台"
         self._enabled_keys: set[str] = {c[0] for c in ALL_QUICK_CARDS}
 
         outer = QVBoxLayout(self)
@@ -313,7 +313,7 @@ class HomeView(BaseModuleView):
 
             top_r = QHBoxLayout()
             icon_lbl = QLabel()
-            icon_lbl.setPixmap(make_icon(icon_name, color="#2563EB", size=20).pixmap(20, 20))
+            icon_lbl.setPixmap(make_icon(icon_name, color="#5D9600", size=20).pixmap(20, 20))
             tag_lbl = QLabel(tag_text)
             tag_lbl.setObjectName("PillTag")
             top_r.addWidget(icon_lbl)

@@ -69,9 +69,9 @@ class QuickSetupDialog(QDialog):
             btn.setMinimumHeight(68)
             btn.setStyleSheet(
                 "QPushButton { text-align: left; padding: 10px 14px; border-radius: 10px; "
-                "border: 1.5px solid #CBD5E1; background: #F8FAFC; color: #1E293B; font-size: 9.5pt; }"
-                "QPushButton:checked { border: 2px solid #2563EB; background: #EFF6FF; color: #1D4ED8; font-weight: 700; }"
-                "QPushButton:hover { border-color: #60A5FA; }"
+                "border: 1.5px solid #CBD7BE; background: #F9FBF6; color: #1E293B; font-size: 9.5pt; }"
+                "QPushButton:checked { border: 2px solid #5D9600; background: #ECF7D8; color: #3F6212; font-weight: 700; }"
+                "QPushButton:hover { border-color: #84CC16; }"
             )
             btn.clicked.connect(lambda _c=False, k=pkey: self._set_profile(k))
             self._btn_group.addButton(btn)
