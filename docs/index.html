@@ -144,7 +144,9 @@
     <a href="#quote">3. 自動報價方案（原版 Word/.doc）</a>
     <a href="#tender">4. 澳門政府標書與新聞雷達</a>
     <a href="#dispatch">5. 外勤派班與照片打卡</a>
+    <a href="#inventory">5B. 清潔物資對話入庫與 CSV</a>
     <a href="#mobile">6. 4G/5G 手機端＋QR Code 綁定</a>
+    <a href="#cctv">6B. 本地網路監控電視牆（多屏）</a>
     <a href="#hr">7. 人力資源（證照／請假／薪資／招聘）</a>
     <a href="#inspection">8. 工程巡查與圖檔審圖</a>
 
@@ -194,6 +196,9 @@
         3. <strong>API 金鑰</strong>：貼上公司發給您的 API Key → 按右下角「<strong>儲存設定</strong>」（系統會自動加密保存，之後免重複輸入）。
       </div>
       <img class="shot" src="assets/01_home.png" alt="AIWORK 首頁總覽與行業模版切換">
+      <h3>實操動圖：首頁全站 AI 數據自我學習管家</h3>
+      <p>系統自動學習派班、清潔物資、報價、巡查、人事與知識庫等全站最新數據，在首頁直接輸入白話提問即可跨模組回答：</p>
+      <img class="shot" src="assets/gif_08_ai_memory.gif" alt="實操動圖：首頁全站 AI 數據自我學習管家">
       <ol class="big-steps">
         <li><strong>① 填入公司 API Key（右上角「系統設定」）</strong>：服務網址填 <code>https://router.gpufree.cn/v1</code> 並貼上 API Key 存檔，即可啟用全部 AI 功能。</li>
         <li><strong>② 選擇行業模版（左下角）</strong>：點選貴司類型（例如「工程／機電公司」或「清潔／外判服務公司」），用不到的功能會立刻從側邊欄與首頁隱藏。</li>
@@ -231,7 +236,7 @@
       <span class="sec-badge">第 3 章 · 核心省力</span>
       <h2>自動報價方案：原版 Word（含舊版 .doc）自動套版</h2>
       <p class="lead">AI 負責看懂客戶白話詢價，Python 程式 100% 確定性算錢（絕不讓 AI 算數學），直接套回貴司原版報價單！</p>
-      <img class="shot" src="assets/02_quote.png" alt="自動報價方案操作圖解">
+      <img class="shot" src="assets/gif_01_quote.gif" alt="實操動圖：自動報價方案輸入詢價並點擊解析需求計算報價">
       <ol class="big-steps">
         <li><strong>① 貼上客戶詢價</strong>：把客戶在 WhatsApp / 微信發來的文字直接貼入左側大框（例如「要 3 台空氣監測器打 9 折、2 台控制器」）。</li>
         <li><strong>② 按藍色按鈕「解析需求並計算報價」</strong>：中間表格自動列出匹配品項、單價、折扣與含稅小計；若價目表找不到該品項，會以<strong>紅底標示</strong>提醒人工處理。</li>
@@ -274,12 +279,25 @@
       <span class="sec-badge teal">第 5 章 · 清潔與外勤</span>
       <h2>外勤派班與多張完工照打卡驗收</h2>
       <p class="lead">專為清潔、外判與物業現場團隊設計：排班指派 → 員工 4G/5G 多張拍照上傳（最多 12 張）→ 左下角小格縮圖預覽＋點擊開相簿 → 主管驗收 → 匯出帶全部照片的客戶完工報告。</p>
-      <img class="shot" src="assets/04_dispatch.png" alt="外勤派班與照片打卡操作圖解">
+      <img class="shot" src="assets/gif_05_dispatch.gif" alt="實操動圖：外勤派班與多張實景照片打卡主管驗收">
       <ol class="big-steps">
         <li><strong>① 按「新增派班任務」</strong>：填寫日期、作業時段、服務地點、清潔／作業項目，員工名單自動從人事名冊帶入。</li>
         <li><strong>② 收集多張到場／完工照</strong>：員工透過 4G/5G 手機端一次可多選上傳多張清潔完工照；不方便用手機時，主管也可點「⋯ 更多操作 → 本機上傳完工驗收照（可多選）…」在電腦直接多選測試。</li>
         <li><strong>③ 左下角小格縮圖 ＋ 點擊開大圖相簿</strong>：右側詳情區左下角以緊湊小格顯示 <code>完工驗收照（共 N 張）</code>，點擊即開啟大圖相簿逐張翻頁檢驗，確認後按「主管驗收通過」或填意見按「退回重做」。</li>
         <li><strong>匯出客戶完工報告</strong>：點「⋯ 更多操作 → 匯出客戶完工驗收報告」，一鍵產出含全部完工照片的網頁版與 Excel 紀錄。</li>
+      </ol>
+    </section>
+
+    <!-- 5B. Cleaning Supplies Inventory -->
+    <section class="doc-sec" id="inventory">
+      <span class="sec-badge teal">第 5B 章 · 清潔物資與 CSV 台帳</span>
+      <h2>清潔物資清點：對話框自然語句自動入庫／領用 ＋ CSV 同步</h2>
+      <p class="lead">不用手動填表！直接用白話輸入「剛入庫漂白水 30 瓶、手套 50 雙、垃圾袋 20 卷」，系統自動解析並更新庫存表，同時即時寫入 Excel 友善的 <code>cleaning_inventory.csv</code>。</p>
+      <img class="shot" src="assets/gif_06_inventory.gif" alt="實操動圖：清潔物資對話框自動入庫與盤點並同步寫入 CSV">
+      <ol class="big-steps">
+        <li><strong>① 在對話框直接打字</strong>：支援一次輸入多種物資的入庫、領用出庫或實盤清點（例如「入庫漂白水 30 瓶，清潔手套 50 雙；領用 5 瓶漂白水去皇朝廣場」）。</li>
+        <li><strong>② 按「解析並自動入庫／更新」</strong>：系統自動拆解品名、數量、單位與動作，即時更新庫存明細與低庫存紅字預警。</li>
+        <li><strong>③ 內建 CSV 預覽與一鍵匯出</strong>：切到「CSV 檔案內容」分頁即可在系統內直接檢視 <code>data/inventory/cleaning_inventory.csv</code>，也可用 Excel 直接打開交帳。</li>
       </ol>
     </section>
 
@@ -322,6 +340,19 @@
       <div class="tip">📱 <strong>變成手機桌面 App：</strong>iPhone 用 Safari 點「分享 → 加入主畫面」、Android 用 Chrome 點「⋮ → 加到主畫面」，手機桌面就會多出一個專屬 App 圖示！</div>
     </section>
 
+    <!-- 6B. Local Network CCTV Video Wall -->
+    <section class="doc-sec" id="cctv">
+      <span class="sec-badge teal">第 6B 章 · 本地監控電視牆</span>
+      <h2>本地網路監控鏡頭自動發現 ＋ 多屏智慧分割上牆</h2>
+      <p class="lead">在同一個區域網路內自動掃描 ONVIF / RTSP / 主流 9 大品牌監控鏡頭與 NVR 多通道，並依電腦實際連接的螢幕數量自動分配 1 分 1、1 分 2、1 分 4、1 分 9 等畫面。</p>
+      <img class="shot" src="assets/gif_07_cctv.gif" alt="實操動圖：監控電視牆自動分配多螢幕與 1 分 4 實景畫面預覽">
+      <ol class="big-steps">
+        <li><strong>① 一鍵掃描本地網路鏡頭</strong>：自動透過 ONVIF WS-Discovery 與主流埠探測同網段攝影機，帳密皆由 Windows DPAPI 本機加密保存。</li>
+        <li><strong>② 按「自動分配到所有螢幕」</strong>：例如 10 支鏡頭遇上 10 個螢幕就 1 對 1 全螢幕鋪滿；螢幕較少時自動按 1 分 2、1 分 4、1 分 6、1 分 9 智慧切格並彈出獨立副屏電視牆視窗。</li>
+        <li><strong>③ 即時實景監看與 NVR 展開</strong>：支援 Hikvision、Dahua、TP-Link Tapo/VIGI、Uniview、Reolink、Axis、Tiandy、HiSilicon 等標準協定，並可一鍵展開 NVR 多通道。</li>
+      </ol>
+    </section>
+
     <!-- 7. HR Management -->
     <section class="doc-sec" id="hr">
       <span class="sec-badge">第 7 章 · 人事與合規</span>
@@ -347,7 +378,7 @@
       <span class="sec-badge">第 8 章 · 工程與物業</span>
       <h2>工程巡查與圖檔審圖（照片 / PDF / CAD .dxf）</h2>
       <p class="lead">批次掃描幾百張工地照片、PDF 工程藍圖與 CAD 平面圖，自動清點異常與點位，並支援前後版本差異比對。</p>
-      <img class="shot" src="assets/06_inspection.png" alt="工程巡查與圖檔審圖操作圖解">
+      <img class="shot" src="assets/gif_03_inspect.gif" alt="實操動圖：工程巡查匯入實景照片並啟動批次分析">
       <ol class="big-steps">
         <li><strong>① 拖曳匯入圖檔</strong>：把現場照片（JPG/PNG/WEBP/TIFF）、PDF 工程圖或 CAD (<code>.dxf</code>) 直接拖進左側虛線框。</li>
         <li><strong>② 選擇模式與檢查重點</strong>：可切換「特徵初篩」「物業巡查」「工程圖審查」，輸入想查的目標（如滲漏水、設備告警、空調感測器點位）。</li>
@@ -364,7 +395,7 @@
       <span class="sec-badge">第 9 章 · 內部文件底座</span>
       <h2>文檔拆解歸檔、舊版 .doc 支援與企業知識庫</h2>
       <p class="lead">把散落各處的公司 Word、Excel、PDF 整理歸檔，並變成「嚴格附原文出處、絕不胡編」的公司專屬問答秘書。</p>
-      <img class="shot" src="assets/07_kb.png" alt="企業知識庫操作圖解">
+      <img class="shot" src="assets/gif_04_doc_ai.gif" alt="實操動圖：AI 對話框調用預設工具自動歸檔移動檔案">
       <ol class="big-steps">
         <li><strong>① 讀入整個資料夾</strong>：點「選擇資料夾並自動讀入…」，系統會自動遞迴掃描子資料夾內所有 <code>.doc</code> / <code>.docx</code> / <code>.xlsx</code> / <code>.pdf</code> / <code>.csv</code> / <code>.txt</code> / <code>.md</code> 文件（自動略過暫存鎖定檔 <code>~$</code>）。</li>
         <li><strong>② 白話打字提問</strong>：直接在上方輸入問題（例如「某型號交期幾天？差旅報銷規定？」）。</li>
@@ -382,6 +413,7 @@
     <section class="doc-sec" id="video-log">
       <span class="sec-badge">第 10 章 · 影音與紀錄</span>
       <h2>AI 腳本短片剪輯與歷史工作紀錄</h2>
+      <img class="shot" src="assets/gif_02_video.gif" alt="實操動圖：AI 短片工作室輸入主題並生成分鏡腳本">
       <div class="feat-grid">
         <div class="feat-box">
           <h4>🎬 AI 腳本短片剪輯</h4>
