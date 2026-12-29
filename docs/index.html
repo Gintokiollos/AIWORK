@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AIWORK 完整圖文使用教學網站（v1.0.15）</title>
+<title>AIWORK 完整圖文使用教學網站（v1.0.16）</title>
 <style>
   :root {
     --navy:#0F2A4A; --blue:#2563EB; --teal:#0D9488; --red:#E11D48; --amber:#D97706;
@@ -130,14 +130,15 @@
 <aside class="sidebar" id="sidebar">
   <div class="brand">
     <h1>⚡ AIWORK 使用教學</h1>
-    <div class="ver">企業多模態 AI 工作台 · v1.0.15</div>
+    <div class="ver">企業多模態 AI 工作台 · v1.0.16</div>
   </div>
   <div class="search-wrap">
     <input type="text" id="docSearch" placeholder="搜尋功能（如：報價、.doc、藍卡、QR Code）…" oninput="filterSections()">
   </div>
   <nav class="nav-list" id="navList">
     <div class="nav-group">新手入門</div>
-    <a href="#quickstart">1. 快速上手與行業模版</a>
+    <a href="#quickstart">1. 快速上手與 30 秒精靈</a>
+    <a href="#ai-search">1B. AI 萬能搜尋（本機＋系統＋外網）</a>
     <a href="#templates">2. 5 大行業模版對照表</a>
 
     <div class="nav-group">核心業務模組</div>
@@ -188,7 +189,7 @@
     <section class="doc-sec" id="quickstart">
       <span class="sec-badge">第 1 章 · 新手必看</span>
       <h2>快速上手：先設定公司 API Key，3 分鐘開工</h2>
-      <p class="lead">免安裝 Python、免輸入指令！解壓 <code>AIWORK-Windows-v1.0.15.zip</code> 後雙擊 <code>AIWORK.exe</code>，點右上角「<strong>快速設定</strong>」30 秒即可開工。</p>
+      <p class="lead">免安裝 Python、免輸入指令！解壓 <code>AIWORK-Windows-v1.0.16.zip</code> 後雙擊 <code>AIWORK.exe</code>，點右上角「<strong>快速設定</strong>」30 秒即可開工。</p>
       <div class="tip">
         🔑 <strong>最推薦：用「30 秒快速設定精靈」一次搞定</strong><br>
         1. 點右上角綠色「<strong>快速設定</strong>」（或首頁「<strong>30 秒新手設定</strong>」）。<br>
@@ -211,6 +212,19 @@
         <div class="feat-box"><h4>兩欄＋可收合右側面板</h4><p>報價、標書、巡查、知識庫的右側詳細面板預設收合，提供超大表格工作區，需要時點上方「顯示面板」即可展開。</p></div>
         <div class="feat-box"><h4>可關閉操作提示條</h4><p>每頁上方的淡藍色步驟提示看熟後，點最右側 <code>✕</code> 即可收合，讓畫面更清爽。</p></div>
       </div>
+    </section>
+
+    <!-- 1B. AI Universal Search -->
+    <section class="doc-sec" id="ai-search">
+      <span class="sec-badge teal">第 1B 章 · 全能檢索</span>
+      <h2>AI 萬能搜尋：一個搜尋框找本機文件、系統資料與外網</h2>
+      <p class="lead">不管您要找電腦資料夾裡的舊報價單（<code>.doc</code> / <code>.docx</code> / <code>.xlsx</code> / <code>.pdf</code>）、系統內的物資庫存與外勤派班，或外網最新政策新聞，打一句白話就能一次找齊！</p>
+      <img class="shot" src="assets/gif_16_ai_search.gif" alt="實操動圖：AI 萬能搜尋同時搜尋本機電腦文件與系統業務資料">
+      <ol class="big-steps">
+        <li><strong>① 輸入想找的內容</strong>：例如「皇朝大廈清潔報價和漂白水庫存」，可自由勾選要搜「本機文件」、「系統業務資料」或「外網公開資訊」。</li>
+        <li><strong>② 可指定任意本機資料夾</strong>：點「選擇本機搜尋資料夾…」即可把電腦內任何專案資料夾（含子資料夾）納入搜尋範圍。</li>
+        <li><strong>③ 雙擊結果直達原檔或網頁</strong>：上方給出 AI 智慧歸納回答，下方清單雙擊任一筆直接開啟本機原檔或瀏覽器連結。</li>
+      </ol>
     </section>
 
     <!-- 2. Industry Templates -->
@@ -266,7 +280,7 @@
         <li><strong>① 輸入業務關鍵詞</strong>：用逗號分隔貴司專長（例如 <code>空調, 機電, 環保節能, 污水監測</code>）。</li>
         <li><strong>② 按藍色按鈕「開始搜尋與整理」</strong>：確認上方「允許聯網搜尋外網」已勾選，系統自動抓取並依業務相關度評分排序。</li>
         <li><strong>③ 按「匯出報表」或「推送簡報」</strong>：產出 Excel ＋ 網頁版《每日標書情報簡報》（含主管批示勾選欄）。</li>
-        <li><strong>④ 展開「▸ 更多篩選與排程設定」</strong>：可自訂監控網站清單、抓取篇數、日期區間、去重，並開啟<strong>「每日定時自動巡查簡報」</strong>（例如設 <code>09:00</code>）。</li>
+        <li><strong>④ 展開「▸ 更多篩選與排程設定」</strong>：可自訂監控網站清單、抓取篇數、日期區間、去重，並開啟<strong>「每日定時自動巡查簡報」</strong>（例如設 <code>09:00</code>）與<strong>「開機自動在背景啟動」</strong>（重開機後自動靜默縮在右下角托盤，到點準時巡查）。</li>
       </ol>
       <h3>細項功能全解析</h3>
       <div class="feat-grid">
@@ -331,9 +345,9 @@
     <!-- 6. Cleaning Supplies Inventory -->
     <section class="doc-sec" id="inventory">
       <span class="sec-badge teal">第 6 章 · 清潔物資與 CSV 台帳</span>
-      <h2>清潔物資清點：對話框自然語句自動入庫／領用 ＋ CSV 同步</h2>
-      <p class="lead">不用手動填表！直接用白話輸入「剛入庫漂白水 30 瓶、手套 50 雙、垃圾袋 20 卷」，系統自動解析並永久存入本機資料庫，同時即時同步寫入 Excel 友善的 <code>data/inventory/cleaning_inventory.csv</code>。</p>
-      <img class="shot" src="assets/gif_06_inventory.gif" alt="實操動圖：清潔物資對話框自動入庫與盤點並同步寫入 CSV">
+      <h2>清潔物資清點：對話框自動入庫 ＋ 圖片留痕 ＋ CSV 同步</h2>
+      <p class="lead">不用手動填表！直接點範例句型或打白話，並可附加單據／貨架<strong>留痕照片</strong>永久保存至 <code>data/inventory/photos/</code>（雙擊表格即可開相簿查看），同時即時同步寫入 <code>data/inventory/cleaning_inventory.csv</code>。</p>
+      <img class="shot" src="assets/gif_06_inventory.gif" alt="實操動圖：清潔物資對話框自動入庫、附加留痕照片並同步寫入 CSV">
       <ol class="big-steps">
         <li><strong>① 點範例句型或直接打字</strong>：對話框下方提供「<code>+ 進貨入庫</code> / <code>- 現場領用</code> / <code>盤點餘量</code>」一鍵句型範例，看一眼就會輸入。</li>
         <li><strong>② 按「AI 自動入庫並更新 CSV」</strong>：系統自動拆解品名、數量、單位與動作，即時更新庫存明細與低庫存紅字預警。</li>
