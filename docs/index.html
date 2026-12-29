@@ -143,9 +143,9 @@
     <div class="nav-group">核心業務模組</div>
     <a href="#quote">3. 自動報價方案（原版 Word/.doc）</a>
     <a href="#tender">4. 澳門政府標書與新聞雷達</a>
-    <a href="#dispatch">5. 外勤派班與照片打卡</a>
-    <a href="#inventory">5B. 清潔物資對話入庫與 CSV</a>
-    <a href="#mobile">6. 4G/5G 手機端＋QR Code 綁定</a>
+    <a href="#mobile">5. 員工綁定公司（4G/5G QR 掃碼）</a>
+    <a href="#dispatch">5B. 外勤派班、拍照打卡與主管驗收</a>
+    <a href="#inventory">6. 清潔物資對話入庫與 CSV</a>
     <a href="#cctv">6B. 本地網路監控電視牆（多屏）</a>
     <a href="#hr">7. 人力資源（證照／請假／薪資／招聘）</a>
     <a href="#inspection">8. 工程巡查與圖檔審圖</a>
@@ -195,7 +195,8 @@
         2. <strong>服務網址</strong>：優先填寫公司提供的預設網址 <code>https://router.gpufree.cn/v1</code>（新安裝已自動預填）。<br>
         3. <strong>API 金鑰</strong>：貼上公司發給您的 API Key → 按右下角「<strong>儲存設定</strong>」（系統會自動加密保存，之後免重複輸入）。
       </div>
-      <img class="shot" src="assets/01_home.png" alt="AIWORK 首頁總覽與行業模版切換">
+      <h3>實操動圖：系統設定填入公司網址與 API Key</h3>
+      <img class="shot" src="assets/gif_09_settings_api.gif" alt="實操動圖：系統設定填入公司服務網址與 API Key 並儲存">
       <h3>實操動圖：首頁全站 AI 數據自我學習管家</h3>
       <p>系統自動學習派班、清潔物資、報價、巡查、人事與知識庫等全站最新數據，在首頁直接輸入白話提問即可跨模組回答：</p>
       <img class="shot" src="assets/gif_08_ai_memory.gif" alt="實操動圖：首頁全站 AI 數據自我學習管家">
@@ -217,6 +218,7 @@
       <span class="sec-badge">第 2 章 · 行業客製</span>
       <h2>行業功能模版對照表（只留貴司需要的）</h2>
       <p class="lead">不同行業不需要看一樣的介面！左下角一鍵切換模版，系統同步調整<strong>電腦側邊欄、首頁快速入口、以及員工手機端排版</strong>。</p>
+      <img class="shot" src="assets/gif_10_templates.gif" alt="實操動圖：左下角一鍵切換清潔與工程行業模版">
       <table class="info-tbl">
         <thead>
           <tr><th>行業模版</th><th>電腦端保留功能</th><th>自動隱藏功能</th><th>員工手機端自動排版</th></tr>
@@ -259,7 +261,7 @@
       <span class="sec-badge">第 4 章 · 每日商機</span>
       <h2>澳門政府標書與新聞雷達（支援每日定時自動跑）</h2>
       <p class="lead">每天自動巡查澳門 5 大官方招標與新聞網站，過濾無關雜訊，產出 1 頁主管簡報。</p>
-      <img class="shot" src="assets/03_tender.png" alt="澳門政府標書雷達操作圖解">
+      <img class="shot" src="assets/gif_11_tender.gif" alt="實操動圖：澳門政府標書雷達輸入關鍵詞並檢視摘要">
       <ol class="big-steps">
         <li><strong>① 輸入業務關鍵詞</strong>：用逗號分隔貴司專長（例如 <code>空調, 機電, 環保節能, 污水監測</code>）。</li>
         <li><strong>② 按藍色按鈕「開始搜尋與整理」</strong>：確認上方「允許聯網搜尋外網」已勾選，系統自動抓取並依業務相關度評分排序。</li>
@@ -274,52 +276,24 @@
       </div>
     </section>
 
-    <!-- 5. Field Dispatch -->
-    <section class="doc-sec" id="dispatch">
-      <span class="sec-badge teal">第 5 章 · 清潔與外勤</span>
-      <h2>外勤派班與多張完工照打卡驗收</h2>
-      <p class="lead">專為清潔、外判與物業現場團隊設計：排班指派 → 員工 4G/5G 多張拍照上傳（最多 12 張）→ 左下角小格縮圖預覽＋點擊開相簿 → 主管驗收 → 匯出帶全部照片的客戶完工報告。</p>
-      <img class="shot" src="assets/gif_05_dispatch.gif" alt="實操動圖：外勤派班與多張實景照片打卡主管驗收">
-      <ol class="big-steps">
-        <li><strong>① 按「新增派班任務」</strong>：填寫日期、作業時段、服務地點、清潔／作業項目，員工名單自動從人事名冊帶入。</li>
-        <li><strong>② 收集多張到場／完工照</strong>：員工透過 4G/5G 手機端一次可多選上傳多張清潔完工照；不方便用手機時，主管也可點「⋯ 更多操作 → 本機上傳完工驗收照（可多選）…」在電腦直接多選測試。</li>
-        <li><strong>③ 左下角小格縮圖 ＋ 點擊開大圖相簿</strong>：右側詳情區左下角以緊湊小格顯示 <code>完工驗收照（共 N 張）</code>，點擊即開啟大圖相簿逐張翻頁檢驗，確認後按「主管驗收通過」或填意見按「退回重做」。</li>
-        <li><strong>匯出客戶完工報告</strong>：點「⋯ 更多操作 → 匯出客戶完工驗收報告」，一鍵產出含全部完工照片的網頁版與 Excel 紀錄。</li>
-      </ol>
-    </section>
-
-    <!-- 5B. Cleaning Supplies Inventory -->
-    <section class="doc-sec" id="inventory">
-      <span class="sec-badge teal">第 5B 章 · 清潔物資與 CSV 台帳</span>
-      <h2>清潔物資清點：對話框自然語句自動入庫／領用 ＋ CSV 同步</h2>
-      <p class="lead">不用手動填表！直接用白話輸入「剛入庫漂白水 30 瓶、手套 50 雙、垃圾袋 20 卷」，系統自動解析並更新庫存表，同時即時寫入 Excel 友善的 <code>cleaning_inventory.csv</code>。</p>
-      <img class="shot" src="assets/gif_06_inventory.gif" alt="實操動圖：清潔物資對話框自動入庫與盤點並同步寫入 CSV">
-      <ol class="big-steps">
-        <li><strong>① 在對話框直接打字</strong>：支援一次輸入多種物資的入庫、領用出庫或實盤清點（例如「入庫漂白水 30 瓶，清潔手套 50 雙；領用 5 瓶漂白水去皇朝廣場」）。</li>
-        <li><strong>② 按「解析並自動入庫／更新」</strong>：系統自動拆解品名、數量、單位與動作，即時更新庫存明細與低庫存紅字預警。</li>
-        <li><strong>③ 內建 CSV 預覽與一鍵匯出</strong>：切到「CSV 檔案內容」分頁即可在系統內直接檢視 <code>data/inventory/cleaning_inventory.csv</code>，也可用 Excel 直接打開交帳。</li>
-      </ol>
-    </section>
-
-    <!-- 6. 4G/5G Mobile App & QR Code Binding -->
+    <!-- 5. 4G/5G Mobile App & QR Code Binding (STEP 1 FIRST!) -->
     <section class="doc-sec" id="mobile">
-      <span class="sec-badge teal">第 6 章 · 4G/5G 免帳密手機 App</span>
-      <h2>4G/5G 雲端手機端 ＋ QR Code 掃碼綁定</h2>
-      <p class="lead">免同 Wi-Fi、免租伺服器、免帳號密碼！員工在全澳任何大樓／工地用 4G/5G 掃描主管電腦的 <strong>QR Code</strong>（或輸入公司綁定碼），點選自己姓名即可開始多張拍照打卡！</p>
+      <span class="sec-badge teal">第 5 章 · 外勤第 1 步：員工先綁定公司</span>
+      <h2>4G/5G 雲端手機端 ＋ QR Code 掃碼綁定公司</h2>
+      <p class="lead">使用外勤打卡的正確順序是：<strong>① 員工先掃碼綁定公司 → ② 主管派班任務給該員工 → ③ 員工上傳到場／完工照 → ④ 主管驗收</strong>。免同 Wi-Fi、免租伺服器、免帳號密碼！</p>
       <img class="shot" src="assets/01_pc_qr_bind.png" alt="電腦端員工綁定QR Code視窗" style="max-width:380px;">
       <ol class="big-steps">
         <li><strong>① 電腦端一鍵啟動同步</strong>：在「外勤派班打卡」點綠色按鈕「<strong>啟動手機端同步</strong>」（開啟一次即自動保存，30 天內持續使用重開軟體會自動續連，無需重複點擊）。</li>
         <li><strong>② 顯示員工綁定 QR Code</strong>：點「<strong>員工綁定 QR Code</strong>」彈出大二維碼與公司綁定碼（預設 <code>AIWORK88</code>），支援一鍵儲存二維碼圖片列印張貼，或複製直連網址發到微信／WhatsApp 群組。</li>
-        <li><strong>③ 員工免帳密一鍵確認身分</strong>：手機掃碼或開啟 <a href="mobile.html" target="_blank">手機端網頁</a> 輸入公司碼後，直接點選自己的姓名即可綁定；<strong>持續使用 14 天內免二次登入</strong>，超過 14 天未碰才需一鍵重新確認。</li>
-        <li><strong>④ 4G/5G 多張拍照即時直達電腦</strong>：員工一次可多選上傳最多 12 張清潔完工照或現場巡查照，幾秒內出現在主管電腦左下角驗收小格。</li>
+        <li><strong>③ 員工手機掃碼綁定公司並填寫姓名</strong>：手機掃碼或開啟 <a href="mobile.html" target="_blank">手機端網頁</a> 輸入公司碼後，填入自己的姓名即可完成綁定（進到裡面也可隨時改名，防止輸錯）；<strong>持續使用 14 天內免二次登入</strong>。</li>
       </ol>
 
       <h3>員工手機端實機畫面（依公司類型自動變身）</h3>
       <div class="phone-grid">
         <div class="phone-card">
           <img src="assets/02_phone_bind.png" alt="手機端綁定公司碼畫面">
-          <h4>① 首次輸入公司綁定碼</h4>
-          <p>輸入主管給的公司碼即自動記住；也支援傳送直連網址 <code>?code=CLEAN88</code> 免打字自動綁定。</p>
+          <h4>① 首次掃碼或輸入公司綁定碼</h4>
+          <p>掃主管電腦 QR Code 或輸入公司碼即自動記住；也支援傳送直連網址 <code>?code=CLEAN88</code> 免打字自動綁定。</p>
         </div>
         <div class="phone-card">
           <img src="assets/03_phone_cleaning.png" alt="清潔公司手機端青綠排版">
@@ -340,6 +314,33 @@
       <div class="tip">📱 <strong>變成手機桌面 App：</strong>iPhone 用 Safari 點「分享 → 加入主畫面」、Android 用 Chrome 點「⋮ → 加到主畫面」，手機桌面就會多出一個專屬 App 圖示！</div>
     </section>
 
+    <!-- 5B. Field Dispatch (STEP 2 -> STEP 3 -> STEP 4) -->
+    <section class="doc-sec" id="dispatch">
+      <span class="sec-badge teal">第 5B 章 · 外勤第 2～4 步：派班 → 上傳照片 → 主管驗收</span>
+      <h2>外勤派班、多張實景照片打卡與主管驗收</h2>
+      <p class="lead">員工完成綁定公司後，主管即可指派任務給該員工 → 員工 4G/5G 上傳到場打卡照與多張完工照（最多 12 張）→ 左下角小格縮圖預覽＋點擊開相簿 → 主管驗收並匯出客戶完工報告。</p>
+      <img class="shot" src="assets/gif_05_dispatch.gif" alt="實操動圖：員工掃碼綁定公司 → 主管派班 → 員工上傳打卡照與完工照 → 主管驗收通過">
+      <ol class="big-steps">
+        <li><strong>① 員工先綁定公司</strong>：主管點「員工綁定 QR Code」讓員工完成掃碼綁定（見第 5 章）。</li>
+        <li><strong>② 主管點「新增派班任務」指派給該員工</strong>：填寫日期、作業時段、服務地點、清潔／作業項目與指派員工，任務透過雲端 MQTT 即時推播至員工手機。</li>
+        <li><strong>③ 員工上傳到場打卡照與多張完工照</strong>：員工到場拍開工照、完工後可一次多選上傳最多 12 張完工驗收照（不方便用手機時，主管也可點「⋯ 更多操作 → 本機上傳完工驗收照（可多選）…」直接測試）。</li>
+        <li><strong>④ 主管驗收與匯出客戶完工報告</strong>：右側詳情區左下角以緊湊小格顯示 <code>完工驗收照（共 N 張）</code>，點擊即開大圖相簿逐張檢驗；填寫意見後按「主管驗收通過」或「退回重做」，最後一鍵匯出帶全部照片的客戶完工報告。</li>
+      </ol>
+    </section>
+
+    <!-- 6. Cleaning Supplies Inventory -->
+    <section class="doc-sec" id="inventory">
+      <span class="sec-badge teal">第 6 章 · 清潔物資與 CSV 台帳</span>
+      <h2>清潔物資清點：對話框自然語句自動入庫／領用 ＋ CSV 同步</h2>
+      <p class="lead">不用手動填表！直接用白話輸入「剛入庫漂白水 30 瓶、手套 50 雙、垃圾袋 20 卷」，系統自動解析並永久存入本機資料庫，同時即時同步寫入 Excel 友善的 <code>data/inventory/cleaning_inventory.csv</code>。</p>
+      <img class="shot" src="assets/gif_06_inventory.gif" alt="實操動圖：清潔物資對話框自動入庫與盤點並同步寫入 CSV">
+      <ol class="big-steps">
+        <li><strong>① 在對話框直接打字</strong>：支援一次輸入多種物資的入庫、領用出庫或實盤清點（例如「入庫漂白水 30 瓶，清潔手套 50 雙；領用 5 瓶漂白水去皇朝廣場」）。</li>
+        <li><strong>② 按「AI 自動入庫並更新 CSV」</strong>：系統自動拆解品名、數量、單位與動作，即時更新庫存明細與低庫存紅字預警。</li>
+        <li><strong>③ 永久留檔與開啟即時 CSV</strong>：資料永久保存於 <code>data/workbench.db</code> 與 <code>data/inventory/cleaning_inventory.csv</code>，重啟不會清空；點「開啟即時 CSV 檔案」即可用 Excel 直接檢視交帳。</li>
+      </ol>
+    </section>
+
     <!-- 6B. Local Network CCTV Video Wall -->
     <section class="doc-sec" id="cctv">
       <span class="sec-badge teal">第 6B 章 · 本地監控電視牆</span>
@@ -358,7 +359,7 @@
       <span class="sec-badge">第 7 章 · 人事與合規</span>
       <h2>人力資源管理：員工證照預警、請假審批、薪資精算、AI 招聘</h2>
       <p class="lead">專為澳門工程與物業團隊打造，把最怕漏掉的職安卡／藍卡續期與最怕算錯的月度薪資一次管好。</p>
-      <img class="shot" src="assets/05_hr_certs.png" alt="人力資源員工名冊與證照預警">
+      <img class="shot" src="assets/gif_12_hr.gif" alt="實操動圖：人力資源證照預警、請假審批、薪資精算與 AI 招聘">
       <ol class="big-steps">
         <li><strong>① 新增或匯入員工</strong>：按「新增員工」填入底薪、僱傭類型（全職／外僱藍卡／合約）與各類證照到期日；或點「⋯ 更多」直接匯入/匯出員工 CSV。</li>
         <li><strong>② 右側 30 日證照到期預警</strong>：自動監控<strong>職安卡（平安卡）</strong>、<strong>外僱藍卡</strong>與<strong>專業牌照（電工牌／高空證等）</strong>，已過期亮紅底、30 天內亮黃底。</li>
@@ -395,7 +396,10 @@
       <span class="sec-badge">第 9 章 · 內部文件底座</span>
       <h2>文檔拆解歸檔、舊版 .doc 支援與企業知識庫</h2>
       <p class="lead">把散落各處的公司 Word、Excel、PDF 整理歸檔，並變成「嚴格附原文出處、絕不胡編」的公司專屬問答秘書。</p>
+      <h3>實操動圖 1：AI 對話式文檔自動歸檔</h3>
       <img class="shot" src="assets/gif_04_doc_ai.gif" alt="實操動圖：AI 對話框調用預設工具自動歸檔移動檔案">
+      <h3>實操動圖 2：企業知識庫白話問答與原文出處核對</h3>
+      <img class="shot" src="assets/gif_13_kb.gif" alt="實操動圖：企業知識庫輸入問題查詢並展開原文出處">
       <ol class="big-steps">
         <li><strong>① 讀入整個資料夾</strong>：點「選擇資料夾並自動讀入…」，系統會自動遞迴掃描子資料夾內所有 <code>.doc</code> / <code>.docx</code> / <code>.xlsx</code> / <code>.pdf</code> / <code>.csv</code> / <code>.txt</code> / <code>.md</code> 文件（自動略過暫存鎖定檔 <code>~$</code>）。</li>
         <li><strong>② 白話打字提問</strong>：直接在上方輸入問題（例如「某型號交期幾天？差旅報銷規定？」）。</li>
@@ -413,7 +417,10 @@
     <section class="doc-sec" id="video-log">
       <span class="sec-badge">第 10 章 · 影音與紀錄</span>
       <h2>AI 腳本短片剪輯與歷史工作紀錄</h2>
+      <h3>實操動圖 1：AI 短片工作室生成分鏡腳本</h3>
       <img class="shot" src="assets/gif_02_video.gif" alt="實操動圖：AI 短片工作室輸入主題並生成分鏡腳本">
+      <h3>實操動圖 2：歷史工作紀錄追蹤與雙擊開啟成品</h3>
+      <img class="shot" src="assets/gif_14_task_log.gif" alt="實操動圖：歷史工作紀錄重新整理與追蹤產出檔案">
       <div class="feat-grid">
         <div class="feat-box">
           <h4>🎬 AI 腳本短片剪輯</h4>
@@ -430,6 +437,7 @@
     <section class="doc-sec" id="settings-faq">
       <span class="sec-badge">第 11 章 · 系統設定與 FAQ</span>
       <h2>系統設定、資料安全與常見問題</h2>
+      <img class="shot" src="assets/gif_09_settings_api.gif" alt="實操動圖：系統設定填入公司服務網址與 API Key 並加密儲存">
       <div class="feat-grid">
         <div class="feat-box">
           <h4>一般公司設定（日常常用）</h4>
