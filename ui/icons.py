@@ -6,7 +6,19 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 
-from core.paths import get_data_dir
+from core.paths import get_data_dir, get_resource_root
+
+
+def load_brand_logo_pixmap(dark: bool = False, max_width: int = 184) -> QPixmap | None:
+    """Load the full horizontal company logo (light or dark variant) scaled cleanly for HiDPI."""
+    fname = "brand_logo_full_dark.png" if dark else "brand_logo_full.png"
+    p = get_resource_root() / "ui" / "assets" / fname
+    if not p.exists():
+        return None
+    pm = QPixmap(str(p))
+    if pm.isNull():
+        return None
+    return pm.scaledToWidth(max_width * 2, Qt.TransformationMode.SmoothTransformation)
 
 
 def ensure_checkbox_check_icon() -> str:
@@ -75,6 +87,17 @@ def make_icon(name: str, color: str = "#334155", size: int = 20) -> QIcon:
     p.scale(s, s)
 
     if name == "brand":
+        icon_file = get_resource_root() / "ui" / "assets" / "brand_icon.png"
+        if icon_file.exists():
+            p.end()
+            src_pm = QPixmap(str(icon_file))
+            if not src_pm.isNull():
+                out_icon = QIcon()
+                for sz in (16, 24, 32, 48, 64, 128, 256):
+                    out_icon.addPixmap(
+                        src_pm.scaled(sz, sz, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                    )
+                return out_icon
         grad = QLinearGradient(0, 0, 24, 24)
         grad.setColorAt(0.0, QColor("#0D9488"))
         grad.setColorAt(1.0, QColor("#2563EB"))

@@ -117,6 +117,8 @@ def main() -> int:
         "certifi",
         "--collect-data",
         "docx",
+        "--add-data",
+        f"{ROOT / 'ui' / 'assets'}{os.pathsep}ui/assets",
         # Trim unused giant modules to keep startup fast and release zip smaller
         "--exclude-module",
         "tkinter",

@@ -55,7 +55,7 @@ from services.knowledge_base import KnowledgeBaseService
 from services.quote_generator import QuoteGeneratorService
 from services.video_studio import VideoStudioService
 from services.workspace_memory import WorkspaceMemoryService
-from ui.icons import make_icon
+from ui.icons import load_brand_logo_pixmap, make_icon
 from ui.theme import DEFAULT_FONT_PT, FONT_STEPS_PT, apply_app_theme
 from ui.views.ai_search_view import AISearchView
 from ui.views.base_view import BaseModuleView, wait_for_retired_workers
@@ -247,22 +247,16 @@ class MainWindow(QMainWindow):
         sb_lay.setContentsMargins(0, 12, 0, 10)
         sb_lay.setSpacing(6)
 
-        brand_row = QHBoxLayout()
-        brand_row.setContentsMargins(14, 2, 12, 10)
-        brand_row.setSpacing(10)
-        self.brand_icon_lbl = QLabel()
-        self.brand_icon_lbl.setPixmap(make_icon("brand", size=30).pixmap(30, 30))
-        brand_row.addWidget(self.brand_icon_lbl)
-        brand_txt = QVBoxLayout()
-        brand_txt.setSpacing(1)
-        b_title = QLabel("企業 AI 工作台")
-        b_title.setObjectName("BrandTitle")
-        b_sub = QLabel(f"AUTOMATION STUDIO · v{APP_VERSION}")
+        brand_col = QVBoxLayout()
+        brand_col.setContentsMargins(14, 6, 14, 8)
+        brand_col.setSpacing(3)
+        self.brand_logo_lbl = QLabel()
+        self.brand_logo_lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        brand_col.addWidget(self.brand_logo_lbl)
+        b_sub = QLabel(f"企業 AI 工作台 · v{APP_VERSION}")
         b_sub.setObjectName("BrandSub")
-        brand_txt.addWidget(b_title)
-        brand_txt.addWidget(b_sub)
-        brand_row.addLayout(brand_txt, 1)
-        sb_lay.addLayout(brand_row)
+        brand_col.addWidget(b_sub)
+        sb_lay.addLayout(brand_col)
 
         self.sidebar = QListWidget()
         self.sidebar.setObjectName("SidebarRail")
@@ -856,6 +850,13 @@ class MainWindow(QMainWindow):
         app = QApplication.instance()
         if isinstance(app, QApplication):
             apply_app_theme(app, dark=self._dark_mode, font_pt=self._font_pt)
+        if hasattr(self, "brand_logo_lbl"):
+            pm = load_brand_logo_pixmap(dark=self._dark_mode, max_width=184)
+            if pm is not None:
+                pm.setDevicePixelRatio(2.0)
+                self.brand_logo_lbl.setPixmap(pm)
+            else:
+                self.brand_logo_lbl.setText("三三德久 TRIO TECH.AI")
         scale = max(1.0, self._font_pt / 11.0)
         self.sidebar_frame.setFixedWidth(int(214 * scale))
         for i in range(self.sidebar.count()):
