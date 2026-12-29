@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -206,10 +207,20 @@ class AppConfig:
         target = env_path or get_env_file_path()
         file_values: Dict[str, str] = {}
         if target.exists():
+            raw_bytes = target.read_bytes()
+            env_text = ""
+            for enc in ("utf-8-sig", "utf-8", "cp950", "gbk"):
+                try:
+                    env_text = raw_bytes.decode(enc)
+                    break
+                except UnicodeDecodeError:
+                    continue
+            else:
+                env_text = raw_bytes.decode("utf-8", errors="replace")
             # Only load default .env into os.environ (never pollute os.environ from custom temp env_path)
             if env_path is None:
-                load_dotenv(dotenv_path=target, override=False)
-            raw = dotenv_values(target, interpolate=False)
+                load_dotenv(stream=io.StringIO(env_text), override=False)
+            raw = dotenv_values(stream=io.StringIO(env_text), interpolate=False)
             file_values = {k: (v or "") for k, v in raw.items() if k}
 
         def get(key: str, default: str = "") -> str:

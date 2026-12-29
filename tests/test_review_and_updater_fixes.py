@@ -147,3 +147,17 @@ def test_updater_resumes_partial_download_and_handles_public_403(tmp_path: Path)
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_config_load_handles_non_utf8_big5_and_corrupt_env_bytes(tmp_path: Path) -> None:
+    env_p = tmp_path / ".env"
+    # Simulate a user's .env saved in Big5 (CP950) on Traditional Chinese Windows
+    env_p.write_bytes('COMPANY_NAME="三三德久有限公司"\nDEFAULT_CURRENCY=MOP\n'.encode("cp950"))
+    cfg = AppConfig.load(env_path=env_p)
+    assert cfg.company_name == "三三德久有限公司"
+    assert cfg.default_currency == "MOP"
+
+    # Also ensure arbitrary invalid UTF-8 bytes never crash startup
+    env_p.write_bytes(b"COMPANY_NAME=Test\xff\xfeCo\nDEFAULT_CURRENCY=HKD\n")
+    cfg2 = AppConfig.load(env_path=env_p)
+    assert cfg2.default_currency == "HKD"

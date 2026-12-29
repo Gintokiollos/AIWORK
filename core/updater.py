@@ -135,6 +135,21 @@ def _pick_best_windows_asset(assets: list[dict[str, Any]]) -> tuple[str, str, st
     return "", "", "", 0
 
 
+def _sanitize_ascii_header(val: str) -> str:
+    """Ensure HTTP header values are strictly ASCII so urllib never raises UnicodeEncodeError."""
+    return (val or "").encode("ascii", errors="ignore").decode("ascii").strip()
+
+
+def _quote_non_ascii_url(url: str) -> str:
+    """Percent-encode any non-ASCII characters in URL path/query so http.client never raises UnicodeEncodeError."""
+    from urllib.parse import quote, urlsplit, urlunsplit
+
+    parts = urlsplit(url)
+    path = quote(parts.path, safe="/:@!$&'()*+,;=-._~%")
+    query = quote(parts.query, safe="=&/:@!$'()*+,;?-._~%")
+    return urlunsplit((parts.scheme, parts.netloc, path, query, parts.fragment))
+
+
 def check_for_update(
     repo: str = DEFAULT_UPDATE_REPO,
     current_version: str = APP_VERSION,
@@ -151,15 +166,15 @@ def check_for_update(
     if not is_safe_http_url(endpoint):
         return False, "遠端更新網址協定無效。", None
 
-    clean_token = (token or "").strip()
+    clean_token = _sanitize_ascii_header(token)
     headers = {
         "Accept": "application/vnd.github+json",
-        "User-Agent": f"AIWORK-Updater/{normalize_version_str(current_version)}",
+        "User-Agent": _sanitize_ascii_header(f"AIWORK-Updater/{normalize_version_str(current_version)}"),
     }
     if clean_token:
         headers["Authorization"] = f"Bearer {clean_token}"
 
-    req = urllib.request.Request(endpoint, headers=headers, method="GET")
+    req = urllib.request.Request(_quote_non_ascii_url(endpoint), headers=headers, method="GET")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read(2 * 1024 * 1024).decode("utf-8", errors="replace")
@@ -231,11 +246,12 @@ def download_update_package(
     token: str = "",
 ) -> Path:
     """Stream-download the release archive (supports private GitHub Releases via API asset endpoint)."""
-    clean_token = (token or "").strip()
+    clean_token = _sanitize_ascii_header(token)
     # For private GitHub repos, browser_download_url returns 404; must use API asset URL + octet-stream
     target_url = (release.asset_api_url if (clean_token and release.asset_api_url) else release.asset_url).strip()
     if not target_url or not is_safe_http_url(target_url):
         raise ValueError("此版本未提供有效的更新壓縮檔下載連結。")
+    target_url = _quote_non_ascii_url(target_url)
 
     dest_dir.mkdir(parents=True, exist_ok=True)
     safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", release.asset_name or f"AIWORK_v{release.version}.zip")
@@ -243,7 +259,7 @@ def download_update_package(
 
     headers = {
         "Accept": "application/octet-stream",
-        "User-Agent": f"AIWORK-Updater/{APP_VERSION}",
+        "User-Agent": _sanitize_ascii_header(f"AIWORK-Updater/{APP_VERSION}"),
     }
     if clean_token:
         headers["Authorization"] = f"Bearer {clean_token}"
