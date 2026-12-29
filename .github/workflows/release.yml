@@ -74,3 +74,50 @@ jobs:
           name: "AIWORK ${{ steps.meta.outputs.tag }}"
           generate_release_notes: true
           files: dist/AIWORK-Windows-*.zip
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.5"
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          TAG="${{ github.event.inputs.tag_name }}"
+          if [ -z "$TAG" ] && [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+          fi
+          if [ -z "$TAG" ]; then
+            VER=$(python3 -c "from core.version import APP_VERSION; print(APP_VERSION)")
+            TAG="v$VER"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Release tag: $TAG"
+
+      - name: Build Android Check-in APK
+        working-directory: android_mobile
+        run: |
+          gradle assembleRelease --no-daemon
+          mkdir -p ../dist
+          cp app/build/outputs/apk/release/app-release.apk "../dist/AIWORK-Mobile-${{ steps.meta.outputs.tag }}.apk"
+          ls -lh "../dist/AIWORK-Mobile-${{ steps.meta.outputs.tag }}.apk"
+
+      - name: Attach Android APK to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "AIWORK ${{ steps.meta.outputs.tag }}"
+          generate_release_notes: true
+          files: dist/AIWORK-Mobile-*.apk

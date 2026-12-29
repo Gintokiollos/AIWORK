@@ -1,10 +1,10 @@
-# ⚡ AIWORK — 企業 AI 辦公工作台（v1.0.16）
+# ⚡ AIWORK — 企業 AI 辦公工作台（v1.0.17）
 
 專為**澳門工程、物業、清潔及中小企業**打造的 Windows 桌面工作台。免寫程式、免租伺服器，雙擊即用。
 
 - 📖 **完整圖文教學**：https://gintokiollos.github.io/AIWORK/
 - 📱 **員工 4G/5G 手機打卡頁**：https://gintokiollos.github.io/AIWORK/mobile.html
-- ⬇️ **下載執行檔**：[GitHub Releases](https://github.com/Gintokiollos/AIWORK/releases)（解壓雙擊 `AIWORK.exe`）
+- ⬇️ **下載執行檔**：[GitHub Releases](https://github.com/Gintokiollos/AIWORK/releases)（電腦版 `AIWORK-Windows-*.zip` ＋ 安卓手機打卡 App `AIWORK-Mobile-*.apk`）
 
 ---
 
