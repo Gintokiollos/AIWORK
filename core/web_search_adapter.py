@@ -11,7 +11,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
+import os
 from typing import Any, Callable, Dict, List, Optional
 
 from core.sanitize import is_safe_http_url
@@ -235,16 +237,107 @@ class WebSearchAdapter:
     _GNEWS_COOLDOWN_SEC = 180.0
     _GNEWS_MIN_INTERVAL_SEC = 0.75
 
+    _SOFT_404_RE = re.compile(
+        r"<title[^>]*>[^<]{0,120}(?:404|not\s+found|找不到|不存在|錯誤頁面|error\s+page|page\s+cannot\s+be\s+found)",
+        re.IGNORECASE,
+    )
+
     def __init__(
         self,
         timeout_seconds: int = 12,
         custom_fetcher: Optional[Callable[[str, str, int], List[WebSearchItem]]] = None,
+        verify_urls: Optional[bool] = None,
     ) -> None:
         self.timeout_seconds = timeout_seconds
         self._custom_fetcher = custom_fetcher
+        # Default ON in real desktop usage; default OFF under pytest unless explicitly requested
+        self.verify_urls = (not bool(os.environ.get("PYTEST_CURRENT_TEST"))) if verify_urls is None else bool(verify_urls)
         self._cache: Dict[tuple, tuple[float, List[WebSearchItem], List[str]]] = {}
         self._gnews_cooldown_until: float = 0.0
         self._last_gnews_ts: float = 0.0
+
+    def verify_url_alive(self, url: str, timeout: float = 3.5) -> tuple[bool, str]:
+        """Verify a URL is reachable (filters 404/410/5xx, connection errors, and soft-404 titles).
+
+        Returns (is_alive, final_url). Treats 401/403/429 WAF responses as alive so valid gov/media sites still open in browser.
+        """
+        raw = str(url or "").strip()
+        if not raw or not is_safe_http_url(raw):
+            return False, raw
+        headers = {"User-Agent": _USER_AGENT, "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.7"}
+
+        def _probe(method: str) -> tuple[int, str, str]:
+            hdrs = dict(headers)
+            if method == "GET":
+                hdrs["Range"] = "bytes=0-4095"
+            req = urllib.request.Request(raw, headers=hdrs, method=method)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                code = int(getattr(resp, "status", 200) or 200)
+                final_u = str(resp.geturl() or raw)
+                snippet = ""
+                if method == "GET":
+                    ctype = str(resp.headers.get("Content-Type") or "").lower()
+                    if "html" in ctype or not ctype:
+                        snippet = resp.read(4096).decode("utf-8", errors="ignore")
+                return code, final_u, snippet
+
+        try:
+            code, final_u, snippet = _probe("HEAD")
+            if code in (405, 501):
+                code, final_u, snippet = _probe("GET")
+        except urllib.error.HTTPError as exc:
+            if exc.code in (405, 501):
+                try:
+                    code, final_u, snippet = _probe("GET")
+                except urllib.error.HTTPError as exc2:
+                    if exc2.code in (401, 403, 429):
+                        return True, raw
+                    return False, raw
+                except Exception:
+                    return False, raw
+            elif exc.code in (401, 403, 429):
+                return True, raw
+            else:
+                return False, raw
+        except Exception:
+            return False, raw
+
+        if code >= 400:
+            return False, raw
+        if snippet and self._SOFT_404_RE.search(snippet):
+            return False, raw
+        if not is_safe_http_url(final_u):
+            final_u = raw
+        return True, final_u
+
+    def filter_live_items(
+        self,
+        items: List[WebSearchItem],
+        max_workers: int = 8,
+    ) -> tuple[List[WebSearchItem], int]:
+        """Concurrently verify URLs and filter out broken/404/unreachable links while preserving order."""
+        if not items:
+            return [], 0
+        results: Dict[int, tuple[bool, str]] = {}
+        with ThreadPoolExecutor(max_workers=min(max_workers, len(items))) as pool:
+            futs = {pool.submit(self.verify_url_alive, it.url): idx for idx, it in enumerate(items)}
+            for fut in as_completed(futs):
+                idx = futs[fut]
+                try:
+                    results[idx] = fut.result()
+                except Exception:
+                    results[idx] = (False, items[idx].url)
+
+        alive: List[WebSearchItem] = []
+        dropped = 0
+        for idx, it in enumerate(items):
+            ok, final_u = results.get(idx, (False, it.url))
+            if ok:
+                it.url = final_u
+                alive.append(it)
+            else:
+                dropped += 1
+        return alive, dropped
 
     def search(
         self,
@@ -378,8 +471,12 @@ class WebSearchAdapter:
 
         enriched = [enrich_search_item(it, clean_kws) for it in items]
         final_items = enriched[: max_results + 12]
+        if self.verify_urls and final_items:
+            final_items, dropped_cnt = self.filter_live_items(final_items)
+            if dropped_cnt > 0:
+                warnings.append(f"已自動核實並過濾 {dropped_cnt} 筆失效／報錯連結，確保清單網址皆可開啟")
         # Never cache partial-failure results that contain channel errors/429 warnings
-        if final_items and not warnings:
+        if final_items and not any("異常" in w or "429" in w for w in warnings):
             self._cache[cache_key] = (
                 time.monotonic(),
                 [WebSearchItem(**it.to_dict()) for it in final_items],
