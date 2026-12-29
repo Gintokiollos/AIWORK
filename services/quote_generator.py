@@ -1036,6 +1036,17 @@ class QuoteGeneratorService:
             summary=f"客戶：{draft.customer_name or '未填寫'}，含稅總計：{draft.currency} {draft.grand_total:,.2f}",
             output_path=draft.export_xlsx_path,
         )
+        try:
+            cust = (draft.customer_name or "").strip()
+            if cust:
+                self.db.record_user_habit(
+                    domain="quote",
+                    habit_key=f"quote_cust:{cust[:32]}",
+                    instruction=f"常合作客戶「{cust}」報價常用幣別為 {draft.currency}",
+                    source="auto",
+                )
+        except Exception:
+            pass
         return html_path, xlsx_path
 
     def export_quote_docx(

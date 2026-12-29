@@ -293,6 +293,15 @@ class InventoryService:
                 )
                 summary_parts.append(f"{saved['name']} +{qty:g}{saved['unit']}（現有 {saved['quantity']:g}）")
             updated.append(saved)
+            try:
+                self.db.record_user_habit(
+                    domain="inventory",
+                    habit_key=f"inv_pref:{saved['name']}",
+                    instruction=f"物資「{saved['name']}」常用單位為「{saved['unit']}」、常存放於「{saved['location']}」",
+                    source="auto",
+                )
+            except Exception:
+                pass
 
         csv_p = self.sync_csv()
         self.db.log_task("物資清點庫存", f"對話更新 {len(updated)} 項物資", "完成", "；".join(summary_parts), str(csv_p))

@@ -734,6 +734,17 @@ class KeywordReportService:
                 summary=f"命中 {report.matched_rows} 筆，金額總計 {report.amount_sum:,.2f}",
                 output_path=report.export_xlsx_path,
             )
+            try:
+                kws = [k.strip() for k in (report.keywords or []) if k.strip()]
+                if kws:
+                    self.db.record_user_habit(
+                        domain="tender",
+                        habit_key="tender_top_keywords",
+                        instruction=f"使用者常搜尋關注的標書／情報關鍵詞：{'、'.join(kws[:8])}",
+                        source="auto",
+                    )
+            except Exception:
+                pass
         return xlsx_path, html_path
 
     def push_report_digest(

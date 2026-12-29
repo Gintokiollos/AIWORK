@@ -179,6 +179,22 @@ class LLMAdapter:
         self.config = config
         self._raw_caller = raw_caller
         self._client = None
+        self._habit_context_provider: Optional[Callable[[], str]] = None
+
+    def set_habit_context_provider(self, provider: Optional[Callable[[], str]]) -> None:
+        """Register a callback returning compact learned user habits to inject into all AI calls."""
+        self._habit_context_provider = provider
+
+    def _with_habit_context(self, system_prompt: str) -> str:
+        if self._habit_context_provider is None:
+            return system_prompt
+        try:
+            ctx = (self._habit_context_provider() or "").strip()
+        except Exception:
+            ctx = ""
+        if not ctx or "已學習的使用者習慣" in system_prompt:
+            return system_prompt
+        return f"{system_prompt}\n\n【已學習的使用者習慣與公司偏好（請在不違背事實與 JSON 格式前提下優先遵循）】\n{ctx}"
 
     @property
     def is_live(self) -> bool:
@@ -211,22 +227,44 @@ class LLMAdapter:
         except Exception as exc:
             return False, f"連線失敗：{exc}"
 
-    def complete_text(self, system_prompt: str, user_prompt: str, max_tokens: int = 1200) -> str:
+    def complete_text(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        max_tokens: int = 1200,
+        temperature: float = 0.2,
+    ) -> str:
+        enriched_sys = self._with_habit_context(system_prompt)
         if self._raw_caller is not None:
-            return self._raw_caller(system_prompt, user_prompt)
+            return self._raw_caller(enriched_sys, user_prompt)
         if not self.config.is_live_llm:
-            return self._mock_text(system_prompt, user_prompt)
+            return self._mock_text(enriched_sys, user_prompt)
         client = self._get_client()
         resp = client.chat.completions.create(
             model=self.config.llm_model_name,
             messages=[
-                {"role": "system", "content": system_prompt},
+                {"role": "system", "content": enriched_sys},
                 {"role": "user", "content": user_prompt},
             ],
-            temperature=0.2,
+            temperature=temperature,
             max_tokens=max_tokens,
         )
         return (resp.choices[0].message.content or "").strip()
+
+    def chat(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.2,
+        max_tokens: int = 1200,
+    ) -> str:
+        """Convenience alias for text chat completions with automatic user-habit injection."""
+        return self.complete_text(
+            system_prompt,
+            user_prompt,
+            max_tokens=max_tokens,
+            temperature=temperature,
+        )
 
     def complete_json(
         self,
@@ -317,7 +355,9 @@ class LLMAdapter:
                     messages=[
                         {
                             "role": "system",
-                            "content": "你是謹慎的工業與企業圖片初篩助手，只能輸出合法 JSON。",
+                            "content": self._with_habit_context(
+                                "你是謹慎的工業與企業圖片初篩助手，只能輸出合法 JSON。"
+                            ),
                         },
                         {"role": "user", "content": content_items},
                     ],

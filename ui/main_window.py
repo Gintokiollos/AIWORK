@@ -135,6 +135,7 @@ class MainWindow(QMainWindow):
         self.cctv_service = CCTVWallService(self.db, self.config)
         self.inventory_service = InventoryService(self.db, self.llm)
         self.memory_service = WorkspaceMemoryService(self.db, self.llm, self.config)
+        self.llm.set_habit_context_provider(self.memory_service.build_habit_prompt_block)
 
         self.home_view = HomeView(db=self.db, memory_service=self.memory_service)
         self.doc_view = DocOrganizerView(self.doc_service)

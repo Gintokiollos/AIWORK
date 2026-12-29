@@ -6,14 +6,19 @@ from typing import Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -199,15 +204,19 @@ class HomeView(BaseModuleView):
         m_lay.setSpacing(8)
 
         m_hdr = QHBoxLayout()
-        m_title = QLabel("🧠 全系統數據自動學習與 AI 管家（跨所有模組）")
+        m_title = QLabel("🧠 全系統自學習 AI 管家（越用越懂您的習慣 · 全模組自動套用）")
         m_title.setStyleSheet("font-size: 11pt; font-weight: 800;")
-        self.lbl_mem_status = QLabel("自動消化本機全站數據中…")
+        self.lbl_mem_status = QLabel("自動消化本機全站數據與使用習慣中…")
         self.lbl_mem_status.setStyleSheet("color: #64748B; font-size: 9pt;")
-        btn_relearn = QPushButton("立即重新學習")
+        self.btn_manage_habits = QPushButton("管理已學習慣 (0)")
+        self.btn_manage_habits.setProperty("ghost", True)
+        self.btn_manage_habits.clicked.connect(self._on_manage_habits)
+        btn_relearn = QPushButton("深度反思學習")
         btn_relearn.setProperty("ghost", True)
         btn_relearn.clicked.connect(self._on_relearn_memory)
         m_hdr.addWidget(m_title)
         m_hdr.addStretch()
+        m_hdr.addWidget(self.btn_manage_habits)
         m_hdr.addWidget(btn_relearn)
         m_lay.addLayout(m_hdr)
         m_lay.addWidget(self.lbl_mem_status)
@@ -215,9 +224,9 @@ class HomeView(BaseModuleView):
         ask_row = QHBoxLayout()
         ask_row.setSpacing(8)
         self.mem_ask_edit = QLineEdit()
-        self.mem_ask_edit.setPlaceholderText("💬 問任何關於系統內數據的問題（如：哪些清潔物資庫存偏低？總結目前所有待辦與資產）")
+        self.mem_ask_edit.setPlaceholderText("💬 問全站數據問題，或直接教 AI 習慣（如：記住以後報價預設用 MOP、摘要用三點條列）")
         self.mem_ask_edit.returnPressed.connect(self._on_ask_workspace)
-        self.btn_mem_ask = QPushButton("問 AI 管家")
+        self.btn_mem_ask = QPushButton("問 AI ／ 教習慣")
         self.btn_mem_ask.setProperty("teal", True)
         self.btn_mem_ask.clicked.connect(self._on_ask_workspace)
         ask_row.addWidget(self.mem_ask_edit, 1)
@@ -332,25 +341,106 @@ class HomeView(BaseModuleView):
             if self.memory_service is not None:
                 snap = self.memory_service.learn_from_workspace()
                 c = snap["counts"]
+                self.btn_manage_habits.setText(f"管理已學習慣 ({c.get('habits', 0)})")
                 self.lbl_mem_status.setText(
-                    f"已自動學習全站數據（{snap['learned_at']}）：物資 {c['inventory']} 項（偏低 {c['low_stock']}）· "
-                    f"派班 {c['dispatches']} 筆 · 員工 {c['employees']} 人 · 報價 {c['quotes']} 份 · "
-                    f"鏡頭 {c['cameras']} 支 · 知識庫 {c['kb_docs']} 份"
+                    f"已自動學習全站數據與 {c.get('habits', 0)} 條習慣（{snap['learned_at']}）："
+                    f"物資 {c['inventory']} 項（偏低 {c['low_stock']}）· 派班 {c['dispatches']} 筆 · "
+                    f"員工 {c['employees']} 人 · 報價 {c['quotes']} 份 · 鏡頭 {c['cameras']} 支 · 知識庫 {c['kb_docs']} 份"
                 )
         except Exception:
             pass
 
+    def _on_manage_habits(self) -> None:
+        if self.memory_service is None:
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("AI 已學習的使用者習慣與偏好（全模組自動套用）")
+        dlg.resize(700, 440)
+        lay = QVBoxLayout(dlg)
+
+        tip = QLabel("這裡列出 AI 自動從您的操作中學到的習慣，以及您手動教導的偏好規則。全系統所有 AI 模組都會優先遵循；若有不需要的習慣可直接刪除。")
+        tip.setWordWrap(True)
+        tip.setStyleSheet("color: #475569;")
+        lay.addWidget(tip)
+
+        add_row = QHBoxLayout()
+        new_edit = QLineEdit()
+        new_edit.setPlaceholderText("輸入新習慣規則（例如：報價摘要請用三點條列、漂白水一律放總倉）")
+        btn_add = QPushButton("新增習慣")
+        btn_add.setProperty("primary", True)
+        add_row.addWidget(new_edit, 1)
+        add_row.addWidget(btn_add)
+        lay.addLayout(add_row)
+
+        tbl = QTableWidget(0, 4)
+        tbl.setHorizontalHeaderLabels(["來源", "領域", "已學習習慣內容", "次數"])
+        tbl.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        tbl.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        tbl.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        tbl.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        tbl.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        tbl.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        lay.addWidget(tbl, 1)
+
+        habit_ids: list[int] = []
+
+        def _reload() -> None:
+            habits = self.memory_service.list_habits(limit=100)
+            habit_ids.clear()
+            tbl.setRowCount(len(habits))
+            for r, h in enumerate(habits):
+                habit_ids.append(int(h["habit_id"]))
+                src_txt = "手動教導" if h.get("source") == "user" else "自動觀察"
+                tbl.setItem(r, 0, QTableWidgetItem(src_txt))
+                tbl.setItem(r, 1, QTableWidgetItem(str(h.get("domain") or "general")))
+                tbl.setItem(r, 2, QTableWidgetItem(str(h.get("instruction") or "")))
+                tbl.setItem(r, 3, QTableWidgetItem(str(h.get("hit_count") or 1)))
+            self.btn_manage_habits.setText(f"管理已學習慣 ({len(habits)})")
+
+        def _add() -> None:
+            txt = new_edit.text().strip()
+            if not txt:
+                return
+            self.memory_service.teach_habit(txt)
+            new_edit.clear()
+            _reload()
+
+        def _del() -> None:
+            row = tbl.currentRow()
+            if 0 <= row < len(habit_ids):
+                self.memory_service.delete_habit(habit_ids[row])
+                _reload()
+
+        btn_add.clicked.connect(_add)
+        new_edit.returnPressed.connect(_add)
+
+        foot = QHBoxLayout()
+        btn_del = QPushButton("刪除選取習慣")
+        btn_del.setProperty("danger", True)
+        btn_del.clicked.connect(_del)
+        btn_close = QPushButton("關閉")
+        btn_close.clicked.connect(dlg.accept)
+        foot.addWidget(btn_del)
+        foot.addStretch()
+        foot.addWidget(btn_close)
+        lay.addLayout(foot)
+
+        _reload()
+        dlg.exec()
+        self.on_refresh()
+
     def _on_relearn_memory(self) -> None:
         if self.memory_service is None:
             return
-        snap = self.memory_service.learn_from_workspace()
+        self.status_message.emit("正在深度反思全站數據與工作習慣…")
+        snap = self.memory_service.learn_from_workspace(allow_llm_reflection=True)
         self.on_refresh()
         self.lbl_mem_answer.setText(
-            f"已完成全系統數據重新學習（{snap['learned_at']}）：\n"
+            f"已完成全系統深度反思學習（{snap['learned_at']}，累積 {snap['counts'].get('habits', 0)} 條習慣）：\n"
             + "\n".join(f"• {m['category']}：{m['summary']}" for m in snap["memories"])
         )
         self.lbl_mem_answer.setVisible(True)
-        self.status_message.emit("系統已完成全站數據自我學習。")
+        self.status_message.emit("系統已完成全站數據與使用者習慣自我學習。")
 
     def _on_ask_workspace(self) -> None:
         if self.memory_service is None:
@@ -361,13 +451,14 @@ class HomeView(BaseModuleView):
 
         def _done(ans: object) -> None:
             self.btn_mem_ask.setEnabled(True)
-            self.btn_mem_ask.setText("問 AI 管家")
+            self.btn_mem_ask.setText("問 AI ／ 教習慣")
             self.lbl_mem_answer.setText(str(ans or ""))
             self.lbl_mem_answer.setVisible(True)
+            self.on_refresh()
 
         def _err(msg: str) -> None:
             self.btn_mem_ask.setEnabled(True)
-            self.btn_mem_ask.setText("問 AI 管家")
+            self.btn_mem_ask.setText("問 AI ／ 教習慣")
             self.lbl_mem_answer.setText(f"查詢失敗：{msg}")
             self.lbl_mem_answer.setVisible(True)
 

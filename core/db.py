@@ -241,6 +241,16 @@ class WorkbenchDB:
                     summary TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS user_habits (
+                    habit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    domain TEXT NOT NULL DEFAULT 'general',
+                    habit_key TEXT NOT NULL UNIQUE,
+                    instruction TEXT NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'auto',
+                    hit_count INTEGER NOT NULL DEFAULT 1,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
             # Safe schema migration for existing DBs missing newer columns
@@ -993,3 +1003,66 @@ class WorkbenchDB:
                 "SELECT * FROM workspace_memory ORDER BY updated_at DESC"
             ).fetchall()
             return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------------
+    # Persistent User Habits & Preference Learning
+    # ------------------------------------------------------------------
+    def record_user_habit(
+        self,
+        domain: str,
+        habit_key: str,
+        instruction: str,
+        source: str = "auto",
+    ) -> Dict[str, Any]:
+        clean_domain = str(domain or "general").strip() or "general"
+        clean_key = str(habit_key or "").strip()[:120]
+        clean_inst = str(instruction or "").strip()[:300]
+        clean_src = "user" if str(source).strip().lower() == "user" else "auto"
+        if not clean_key or not clean_inst:
+            raise ValueError("習慣鍵與內容不可為空")
+        now = datetime.now().isoformat(timespec="seconds")
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO user_habits (domain, habit_key, instruction, source, hit_count, updated_at)
+                VALUES (?, ?, ?, ?, 1, ?)
+                ON CONFLICT(habit_key) DO UPDATE SET
+                    domain = excluded.domain,
+                    instruction = excluded.instruction,
+                    source = CASE WHEN user_habits.source = 'user' THEN 'user' ELSE excluded.source END,
+                    hit_count = user_habits.hit_count + 1,
+                    updated_at = excluded.updated_at
+                """,
+                (clean_domain, clean_key, clean_inst, clean_src, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM user_habits WHERE habit_key = ?", (clean_key,)
+            ).fetchone()
+            return dict(row)
+
+    def list_user_habits(self, domain: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
+        with self.connect() as conn:
+            if domain:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM user_habits
+                    WHERE domain = ? OR domain = 'general'
+                    ORDER BY CASE WHEN source = 'user' THEN 0 ELSE 1 END, hit_count DESC, updated_at DESC
+                    LIMIT ?
+                    """,
+                    (domain.strip(), int(limit)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM user_habits
+                    ORDER BY CASE WHEN source = 'user' THEN 0 ELSE 1 END, hit_count DESC, updated_at DESC
+                    LIMIT ?
+                    """,
+                    (int(limit),),
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def delete_user_habit(self, habit_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM user_habits WHERE habit_id = ?", (int(habit_id),))

@@ -655,6 +655,17 @@ class DocOrganizerService:
                 summary=f"呼叫工具 {', '.join(used_tools)}，處理 {len(actions)} 項",
                 output_path=str(root.resolve()),
             )
+            try:
+                dest_names = sorted({Path(a["dest"]).parent.name for a in actions if a.get("dest")})[:3]
+                if dest_names:
+                    self.db.record_user_habit(
+                        domain="doc",
+                        habit_key=f"doc_route:{'_'.join(dest_names)}",
+                        instruction=f"文件歸檔習慣：指令「{command[:28]}」對應目標資料夾「{'、'.join(dest_names)}」",
+                        source="auto",
+                    )
+            except Exception:
+                pass
         msg = (
             f"已透過預設工具（{', '.join(used_tools)}）完成 {len(actions)} 項檔案整理。"
             if actions
