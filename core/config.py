@@ -27,6 +27,7 @@ SECRET_ENV_KEYS = (
 )
 
 ALL_TOGGLEABLE_MODULES: list[tuple[str, str]] = [
+    ("ai_search", "AI 萬能搜尋"),
     ("quote", "報價方案"),
     ("report", "標書情報"),
     ("video", "腳本剪輯"),
@@ -43,27 +44,27 @@ ALL_TOGGLEABLE_MODULES: list[tuple[str, str]] = [
 INDUSTRY_PROFILES: dict[str, tuple[str, list[str]]] = {
     "full": (
         "全功能標準版（顯示全部模組）",
-        ["quote", "report", "video", "image", "dispatch", "inventory", "cctv", "hr", "doc", "kb", "log"],
+        ["ai_search", "quote", "report", "video", "image", "dispatch", "inventory", "cctv", "hr", "doc", "kb", "log"],
     ),
     "engineering": (
         "工程／機電公司模版（招標＋報價＋巡查＋監控＋人事）",
-        ["quote", "report", "image", "cctv", "hr", "doc", "kb", "log"],
+        ["ai_search", "quote", "report", "image", "cctv", "hr", "doc", "kb", "log"],
     ),
     "cleaning": (
         "清潔／外判服務公司模版（派班打卡＋物資清點＋報價＋人事）",
-        ["dispatch", "inventory", "quote", "hr", "doc", "kb", "log"],
+        ["ai_search", "dispatch", "inventory", "quote", "hr", "doc", "kb", "log"],
     ),
     "property": (
         "物業設施管理模版（派班打卡＋物資清點＋監控電視牆＋巡查＋報價＋人事）",
-        ["dispatch", "inventory", "cctv", "image", "quote", "hr", "doc", "kb", "log"],
+        ["ai_search", "dispatch", "inventory", "cctv", "image", "quote", "hr", "doc", "kb", "log"],
     ),
     "general": (
         "一般商務行政模版（報價＋人事＋文檔＋知識庫）",
-        ["quote", "hr", "doc", "kb", "log"],
+        ["ai_search", "quote", "hr", "doc", "kb", "log"],
     ),
     "custom": (
         "自訂啟用模組（手動勾選）",
-        ["quote", "report", "video", "image", "dispatch", "inventory", "cctv", "hr", "doc", "kb", "log"],
+        ["ai_search", "quote", "report", "video", "image", "dispatch", "inventory", "cctv", "hr", "doc", "kb", "log"],
     ),
 }
 

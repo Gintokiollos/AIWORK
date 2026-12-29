@@ -43,6 +43,7 @@ from core.updater import (
 )
 from core.version import APP_EXECUTABLE_NAME, APP_VERSION
 from core.video_adapter import VideoAdapter
+from services.ai_search_service import AISearchService
 from services.cctv_wall import CCTVWallService
 from services.doc_organizer import DocOrganizerService
 from services.field_dispatch import FieldDispatchService
@@ -56,6 +57,7 @@ from services.video_studio import VideoStudioService
 from services.workspace_memory import WorkspaceMemoryService
 from ui.icons import make_icon
 from ui.theme import DEFAULT_FONT_PT, FONT_STEPS_PT, apply_app_theme
+from ui.views.ai_search_view import AISearchView
 from ui.views.base_view import BaseModuleView, wait_for_retired_workers
 from ui.views.cctv_wall_view import CCTVWallView
 from ui.views.doc_organizer_view import DocOrganizerView
@@ -142,6 +144,7 @@ class MainWindow(QMainWindow):
         self.cctv_service = CCTVWallService(self.db, self.config)
         self.inventory_service = InventoryService(self.db, self.llm)
         self.memory_service = WorkspaceMemoryService(self.db, self.llm, self.config)
+        self.ai_search_service = AISearchService(self.db, self.llm, self.config)
         self.llm.set_habit_context_provider(self.memory_service.build_habit_prompt_block)
 
         self.home_view = HomeView(db=self.db, memory_service=self.memory_service)
@@ -158,8 +161,9 @@ class MainWindow(QMainWindow):
         self.dispatch_view = FieldDispatchView(self.dispatch_service)
         self.cctv_view = CCTVWallView(self.cctv_service)
         self.inventory_view = InventoryView(self.inventory_service)
+        self.ai_search_view = AISearchView(self.ai_search_service)
 
-        # Ordered stack entries (indexed 0..11; keep 0..7 unchanged for backward compatibility)
+        # Ordered stack entries (indexed 0..12; keep 0..7 unchanged for backward compatibility)
         self.module_entries: list[tuple[str, BaseModuleView]] = [
             ("工作台總覽", self.home_view),       # 0
             ("報價方案", self.quote_view),        # 1
@@ -173,9 +177,10 @@ class MainWindow(QMainWindow):
             ("外勤派班打卡", self.dispatch_view),  # 9
             ("監控電視牆", self.cctv_view),       # 10
             ("物資清點庫存", self.inventory_view), # 11
+            ("AI 萬能搜尋", self.ai_search_view),  # 12
         ]
         self._module_keys: list[str] = [
-            "home", "quote", "report", "video", "image", "doc", "kb", "log", "hr", "dispatch", "cctv", "inventory",
+            "home", "quote", "report", "video", "image", "doc", "kb", "log", "hr", "dispatch", "cctv", "inventory", "ai_search",
         ]
         self._module_headers: list[tuple[str, str]] = [
             ("工作台總覽", "今日待辦提醒、全站數據自動學習與常用作業入口"),
@@ -190,9 +195,10 @@ class MainWindow(QMainWindow):
             ("外勤派班與照片打卡", "清潔／外勤排班、員工手機掃碼拍照打卡與主管驗收"),
             ("本地網路監控電視牆", "自動搜尋區網內所有監控鏡頭，並依螢幕數量自動全屏或 1分2／1分4／1分9 分配"),
             ("清潔物資清點與庫存", "用對話框輸入進貨／領用／盤點，自動入庫並即時同步 CSV"),
+            ("AI 萬能搜尋", "一個搜尋框同時找本機電腦文件、系統業務資料與外網公開資訊"),
         ]
         self._sidebar_icon_names = [
-            "home", "quote", "radar", "video", "blueprint", "folder", "book", "history", "users", "map_pin", "video", "folder",
+            "home", "quote", "radar", "video", "blueprint", "folder", "book", "history", "users", "map_pin", "video", "folder", "radar",
         ]
         self._sidebar_tooltips = [
             "總覽首頁：今日提醒、全站數據自我學習與快速入口",
@@ -207,10 +213,11 @@ class MainWindow(QMainWindow):
             "外勤派班打卡：清潔／外勤排班、員工手機拍照打卡與主管驗收",
             "監控電視牆：自動搜尋同網段監控鏡頭並自動分配到所有螢幕（1分1 / 1分2 / 1分4 / 1分9）",
             "物資清點庫存：用對話框入庫／領用／盤點清潔物資並即時產生 CSV",
+            "AI 萬能搜尋：同時搜尋本機電腦文件（Word/Excel/PDF）、系統資料與外網公開資訊",
         ]
         # Grouped sidebar structure: (section_label_or_None, list of stack_indices or "settings")
         self._sidebar_groups: list[tuple[str | None, list[int | str]]] = [
-            (None, [0]),
+            (None, [0, 12]),
             ("客戶商機", [1, 2, 3]),
             ("現場與外勤", [9, 11, 10, 4]),
             ("行政與人事", [8, 5, 6]),
@@ -728,6 +735,7 @@ class MainWindow(QMainWindow):
                 self.hr_service,
                 self.inventory_service,
                 self.memory_service,
+                self.ai_search_service,
             ):
                 svc.llm = self.llm
             self._apply_industry_profile(save_env=False)

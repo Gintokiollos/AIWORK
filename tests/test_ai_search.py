@@ -1,0 +1,48 @@
+"""Unit tests for Standalone AI Universal Search (local files + workbench DB + AI synthesis)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from core.config import AppConfig
+from core.db import WorkbenchDB
+from core.llm_adapter import LLMAdapter
+from services.ai_search_service import AISearchService
+
+
+def test_ai_search_local_files_and_workbench_db(tmp_path: Path) -> None:
+    db = WorkbenchDB(tmp_path / "search.db")
+    cfg = AppConfig(ai_mode="mock", company_name="澳門天誠物業清潔工程有限公司")
+    llm = LLMAdapter(cfg)
+    svc = AISearchService(db, llm, cfg)
+
+    # Seed local documents (including a temp ~$ lock file that must be ignored)
+    docs_dir = tmp_path / "company_docs"
+    docs_dir.mkdir()
+    f_quote = docs_dir / "皇朝大廈_2026清潔報價單.txt"
+    f_quote.write_text("皇朝大廈 A 座大堂年度深層清潔報價方案，總額 HKD 48,000，含漂白水與拋光耗材。", encoding="utf-8")
+    (docs_dir / "~$皇朝大廈_暫存.txt").write_text("皇朝大廈 temp", encoding="utf-8")
+
+    # Seed internal SQLite records
+    db.adjust_inventory_item(name="漂白水 (5L)", set_qty=18, unit="桶", location="總倉", note="皇朝大廈備料")
+    db.add_field_dispatch({
+        "task_date": "2026-12-29",
+        "time_slot": "09:00-12:00",
+        "site_name": "皇朝大廈 A 座",
+        "service_item": "深層清潔",
+        "assignee_name": "陳秀英",
+        "status": "待驗收",
+    })
+
+    res = svc.search(
+        "幫我找皇朝大廈清潔報價和漂白水庫存",
+        search_local=True,
+        search_db=True,
+        search_web=False,
+        local_folders=[docs_dir],
+    )
+    assert res.counts["local_file"] == 1
+    assert res.counts["workbench_db"] >= 2
+    assert any(h.open_target == str(f_quote.resolve()) for h in res.hits)
+    assert not any("~$皇朝大廈" in h.title for h in res.hits)
+    assert "皇朝大廈" in res.ai_answer
