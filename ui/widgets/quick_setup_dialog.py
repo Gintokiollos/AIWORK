@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -35,8 +36,8 @@ class QuickSetupDialog(QDialog):
         super().__init__(parent)
         self._config = config
         self._selected_profile = config.industry_profile or "full"
-        self.setWindowTitle("歡迎使用 AIWORK — 30 秒快速設定")
-        self.resize(620, 540)
+        self.setWindowTitle("歡迎使用中小企 AI 工作台 — 30 秒快速設定")
+        self.resize(660, 580)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 18, 22, 18)
@@ -63,16 +64,29 @@ class QuickSetupDialog(QDialog):
         self._profile_btns: dict[str, QPushButton] = {}
 
         for idx, (pkey, ptitle, pdesc) in enumerate(_PROFILE_CHOICES):
-            btn = QPushButton(f"{ptitle}\n{pdesc}")
+            btn = QPushButton("")
             btn.setCheckable(True)
             btn.setChecked(pkey == self._selected_profile)
-            btn.setMinimumHeight(68)
+            btn.setFixedHeight(78)
+            btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             btn.setStyleSheet(
-                "QPushButton { text-align: left; padding: 10px 14px; border-radius: 10px; "
-                "border: 1.5px solid #CBD7BE; background: #F9FBF6; color: #1E293B; font-size: 9.5pt; }"
-                "QPushButton:checked { border: 2px solid #5D9600; background: #ECF7D8; color: #3F6212; font-weight: 700; }"
+                "QPushButton { min-height: 78px; max-height: 78px; border-radius: 10px; "
+                "border: 1.5px solid #CBD7BE; background: #F9FBF6; padding: 0px; }"
+                "QPushButton:checked { border: 2px solid #5D9600; background: #ECF7D8; }"
                 "QPushButton:hover { border-color: #84CC16; }"
             )
+            inner = QVBoxLayout(btn)
+            inner.setContentsMargins(14, 10, 14, 10)
+            inner.setSpacing(4)
+            lbl_t = QLabel(ptitle)
+            lbl_t.setStyleSheet("font-size: 10.5pt; font-weight: 700; color: #1E293B; background: transparent; border: none;")
+            lbl_t.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            lbl_d = QLabel(pdesc)
+            lbl_d.setStyleSheet("font-size: 8.8pt; color: #475569; background: transparent; border: none;")
+            lbl_d.setWordWrap(True)
+            lbl_d.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            inner.addWidget(lbl_t)
+            inner.addWidget(lbl_d)
             btn.clicked.connect(lambda _c=False, k=pkey: self._set_profile(k))
             self._btn_group.addButton(btn)
             self._profile_btns[pkey] = btn

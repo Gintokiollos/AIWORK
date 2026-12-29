@@ -351,6 +351,13 @@ class MainWindow(QMainWindow):
         # Keep backward-compatible attribute name used by existing checks
         self.act_tb_stop = self.btn_tb_stop
 
+        self.btn_tb_buy_token = QPushButton("購買 Token")
+        self.btn_tb_buy_token.setProperty("ghost", True)
+        self.btn_tb_buy_token.setToolTip("開啟 https://router.gpufree.cn/ 購買與管理公司 AI Token 額度")
+        self.btn_tb_buy_token.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl("https://router.gpufree.cn/"))
+        )
+
         self.btn_tb_folder = QPushButton("輸出資料夾")
         self.btn_tb_folder.setProperty("ghost", True)
         self.btn_tb_folder.setToolTip("打開檔案總管檢視所有匯出成品")
@@ -371,6 +378,7 @@ class MainWindow(QMainWindow):
             self.btn_tb_update,
             self.btn_tb_stop,
             self.btn_tb_quick_setup,
+            self.btn_tb_buy_token,
             self.btn_tb_folder,
             self.btn_tb_settings,
         ):
