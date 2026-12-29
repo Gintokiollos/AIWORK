@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.autostart import is_autostart_enabled, set_autostart_enabled
 from core.config import ALL_TOGGLEABLE_MODULES, AppConfig, INDUSTRY_PROFILES
 from core.llm_adapter import LLMAdapter, PRESET_MODEL_CATALOG, categorize_model_ids
 from ui.workers import TaskWorker
@@ -102,6 +103,12 @@ class SettingsDialog(QDialog):
         self.web_search_check = QCheckBox("預設允許「搜尋報表」聯網搜尋外網")
         self.web_search_check.setChecked(config.enable_web_search)
 
+        self.tray_check = QCheckBox("關閉視窗時縮到右下角背景常駐（確保每日標書定時巡查與手機打卡不中斷）")
+        self.tray_check.setChecked(config.minimize_to_tray)
+
+        self.autostart_check = QCheckBox("Windows 開機時自動在背景靜默啟動 AIWORK（免系統管理員權限）")
+        self.autostart_check.setChecked(config.auto_start_on_boot or is_autostart_enabled())
+
         self.bind_code_edit = QLineEdit(config.company_bind_code)
         self.bind_code_edit.setPlaceholderText("例如：CLEAN88 或 ENG2026（員工手機端輸入此碼即自動切換公司排版）")
 
@@ -110,6 +117,8 @@ class SettingsDialog(QDialog):
         comp_form.addRow("報價單預設幣別：", self.currency_combo)
         comp_form.addRow("報價單預設稅率：", self.tax_spin)
         comp_form.addRow("外網搜尋權限：", self.web_search_check)
+        comp_form.addRow("背景常駐：", self.tray_check)
+        comp_form.addRow("開機自啟動：", self.autostart_check)
         gen_lay.addWidget(comp_group)
 
         # Industry template & module visibility controls
@@ -350,6 +359,8 @@ class SettingsDialog(QDialog):
         cfg.default_currency = str(self.currency_combo.currentData() or "HKD")
         cfg.default_tax_rate = round(float(self.tax_spin.value()) / 100.0, 4)
         cfg.enable_web_search = self.web_search_check.isChecked()
+        cfg.minimize_to_tray = self.tray_check.isChecked()
+        cfg.auto_start_on_boot = self.autostart_check.isChecked()
         cfg.industry_profile = str(self.profile_combo.currentData() or "full")
         cfg.company_bind_code = self.bind_code_edit.text().strip().upper() or "AIWORK88"
         checked_mods = [k for k, cb in self.module_checks.items() if cb.isChecked()]
@@ -490,4 +501,5 @@ class SettingsDialog(QDialog):
     def _on_save(self) -> None:
         self._apply_to_config(self._config)
         self._config.save_to_env()
+        set_autostart_enabled(self._config.auto_start_on_boot, minimized=True)
         self.accept()

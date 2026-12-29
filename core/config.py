@@ -107,6 +107,8 @@ class AppConfig:
     last_active_at: str = ""    # ISO timestamp for sliding-session inactivity check
     cctv_default_user: str = ""
     cctv_default_password: str = ""  # DPAPI encrypted in .env
+    minimize_to_tray: bool = True
+    auto_start_on_boot: bool = False
     extra: Dict[str, str] = field(default_factory=dict)
 
     @property
@@ -261,6 +263,8 @@ class AppConfig:
             last_active_at=get("LAST_ACTIVE_AT", ""),
             cctv_default_user=get("CCTV_DEFAULT_USER", ""),
             cctv_default_password=get("CCTV_DEFAULT_PASSWORD", ""),
+            minimize_to_tray=get("MINIMIZE_TO_TRAY", "true").strip().lower() not in ("0", "false", "no", "off"),
+            auto_start_on_boot=get("AUTO_START_ON_BOOT", "false").strip().lower() in ("1", "true", "yes", "on"),
         )
         # Auto-migrate any plaintext API keys in the default runtime .env to DPAPI encrypted storage
         if (
@@ -327,6 +331,8 @@ class AppConfig:
             "LAST_ACTIVE_AT": str(self.last_active_at or "").replace("\r", "").replace("\n", "").strip(),
             "CCTV_DEFAULT_USER": str(self.cctv_default_user or "").replace("\r", "").replace("\n", "").strip(),
             "CCTV_DEFAULT_PASSWORD": str(self.cctv_default_password or "").replace("\r", "").replace("\n", "").strip(),
+            "MINIMIZE_TO_TRAY": "true" if self.minimize_to_tray else "false",
+            "AUTO_START_ON_BOOT": "true" if self.auto_start_on_boot else "false",
         }
         lines = ["# 本機環境設定檔（由桌面工作台自動儲存，金鑰已以系統級 DPAPI 加密保護）"]
         for k, v in env_updates.items():

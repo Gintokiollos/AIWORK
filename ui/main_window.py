@@ -19,10 +19,12 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
     QStackedWidget,
+    QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
@@ -96,6 +98,9 @@ class MainWindow(QMainWindow):
         self._update_check_worker: Optional[TaskWorker] = None
         self._update_download_worker: Optional[TaskWorker] = None
         self._available_release: Optional[ReleaseInfo] = None
+        self._tray_icon: Optional[QSystemTrayIcon] = None
+        self._force_quit: bool = False
+        self._tray_hint_shown: bool = False
 
         self.setWindowTitle("企業 AI 辦公工作台 — AI Workbench Studio")
         self.setWindowIcon(make_icon("brand", size=28))
@@ -106,6 +111,7 @@ class MainWindow(QMainWindow):
         self._init_central_layout()
         self._init_menubar()
         self._init_statusbar()
+        self._init_system_tray()
         self._apply_theme_now()
         self.apply_industry_profile()
         self._refresh_mode_status()
@@ -603,7 +609,82 @@ class MainWindow(QMainWindow):
                 w.request_cancel()
             self._set_task_status(f"正在停止 {len(running)} 項背景任務…")
 
+    def _init_system_tray(self) -> None:
+        """Create Windows system tray icon so daily tender schedule & mobile sync keep running in background."""
+        if os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen":
+            return
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        tray = QSystemTrayIcon(make_icon("brand", size=32), self)
+        tray.setToolTip("AIWORK 企業 AI 工作台（背景運作中）")
+        menu = QMenu(self)
+        act_show = QAction("開啟 AIWORK 主視窗", self)
+        act_show.triggered.connect(self.show_from_tray)
+        act_tender = QAction("前往標書情報雷達", self)
+        act_tender.triggered.connect(lambda: (self.show_from_tray(), self.navigate_to_module(2)))
+        act_dispatch = QAction("前往外勤派班打卡", self)
+        act_dispatch.triggered.connect(lambda: (self.show_from_tray(), self.navigate_to_module(9)))
+        act_quit = QAction("完全結束程式", self)
+        act_quit.triggered.connect(self.quit_application)
+        menu.addAction(act_show)
+        menu.addSeparator()
+        menu.addAction(act_tender)
+        menu.addAction(act_dispatch)
+        menu.addSeparator()
+        menu.addAction(act_quit)
+        tray.setContextMenu(menu)
+        tray.activated.connect(self._on_tray_activated)
+        tray.show()
+        self._tray_icon = tray
+
+    def has_system_tray(self) -> bool:
+        return self._tray_icon is not None and self._tray_icon.isVisible()
+
+    def show_from_tray(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def show_tray_notification(self, title: str, message: str) -> None:
+        if self._tray_icon is not None and self._tray_icon.isVisible():
+            try:
+                self._tray_icon.showMessage(title, message, QSystemTrayIcon.MessageIcon.Information, 5000)
+            except Exception:
+                pass
+
+    def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+        ):
+            self.show_from_tray()
+
+    def quit_application(self) -> None:
+        """Fully exit the application (including tray icon and background timers)."""
+        self._force_quit = True
+        if self._tray_icon is not None:
+            self._tray_icon.hide()
+        self.close()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
+
     def closeEvent(self, event) -> None:
+        if (
+            not self._force_quit
+            and self.config.minimize_to_tray
+            and self.has_system_tray()
+            and os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen"
+        ):
+            event.ignore()
+            self.hide()
+            if not self._tray_hint_shown:
+                self._tray_hint_shown = True
+                self.show_tray_notification(
+                    "AIWORK 已縮小至右下角背景運作",
+                    "每日標書定時巡查與手機打卡將持續運行；右鍵點圖示可「完全結束程式」。",
+                )
+            return
         for w in list(self._active_workers):
             if w.isRunning():
                 w.request_cancel()

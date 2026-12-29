@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.autostart import is_autostart_enabled, set_autostart_enabled
 from core.notifier import PushResult
 from core.paths import get_exports_dir, get_test_data_dir
 from core.web_search_adapter import PRESET_MONITOR_SITES
@@ -375,6 +376,11 @@ class KeywordReportView(BaseModuleView):
         sched_row.addWidget(self.daily_time_edit)
         adv.addLayout(sched_row)
 
+        self.boot_autostart_check = QCheckBox("開機自動在背景啟動（確保重開機也定時巡查）")
+        self.boot_autostart_check.setChecked(is_autostart_enabled())
+        self.boot_autostart_check.toggled.connect(self._on_boot_autostart_toggled)
+        adv.addWidget(self.boot_autostart_check)
+
         adv.addWidget(QLabel("資料品質："))
         self.kpi_box = QTextBrowser()
         self.kpi_box.setMaximumHeight(110)
@@ -470,6 +476,16 @@ class KeywordReportView(BaseModuleView):
         self.online_badge.style().unpolish(self.online_badge)
         self.online_badge.style().polish(self.online_badge)
         self.online_toggled.emit(is_on)
+
+    def _on_boot_autostart_toggled(self, checked: bool) -> None:
+        ok, msg = set_autostart_enabled(bool(checked), minimized=True)
+        if not ok:
+            self.boot_autostart_check.blockSignals(True)
+            self.boot_autostart_check.setChecked(not checked)
+            self.boot_autostart_check.blockSignals(False)
+            show_friendly_error(self, "開機自啟動設定失敗", msg)
+            return
+        self.status_message.emit(msg)
 
     def _on_site_preset_changed(self) -> None:
         self.sites_edit.setText(str(self.site_preset_combo.currentData() or ""))

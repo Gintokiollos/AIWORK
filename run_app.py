@@ -37,9 +37,19 @@ def main() -> int:
     app.setApplicationName("企業多模態 AI 桌面工作台")
     apply_app_theme(app, dark=False, font_pt=DEFAULT_FONT_PT)
 
+    start_minimized = "--minimized" in sys.argv
     config = AppConfig.load()
     window = MainWindow(config=config)
-    window.show()
+    if start_minimized and window.has_system_tray():
+        app.setQuitOnLastWindowClosed(False)
+        window.show_tray_notification(
+            "AIWORK 已在背景自動啟動",
+            "每日標書定時巡查與手機打卡待命中，雙擊右下角圖示可開啟視窗。",
+        )
+    else:
+        if window.has_system_tray():
+            app.setQuitOnLastWindowClosed(False)
+        window.show()
     return app.exec()
 
 
