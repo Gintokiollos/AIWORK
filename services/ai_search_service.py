@@ -337,7 +337,7 @@ class AISearchService:
             ]
             sys_p = (
                 "你是企業 AI 萬能搜尋助手。請嚴格根據下方搜尋到的本機文件、系統資料與網頁線索，"
-                "用簡潔繁體中文直接回答使用者需求，並標明是從哪份文件或哪個模組找到的，絕不編造未出現的資料。"
+                "用簡潔繁體中文直接回答使用者需求，並務必附上完整本機 Windows 檔案路徑或網頁連結（讓使用者可直接點擊開啟），絕不編造未出現的資料。"
             )
             try:
                 ai_answer = self.llm.chat(
@@ -371,7 +371,10 @@ class AISearchService:
 
     @staticmethod
     def _fallback_summary(query: str, hits: List[SearchHit], counts: Dict[str, int]) -> str:
-        top_lines = [f"• **[{h.source_label}] {h.title}**：{h.snippet}" for h in hits[:5]]
+        top_lines: List[str] = []
+        for h in hits[:5]:
+            loc_suffix = f" ｜ {h.open_target}" if h.open_target else ""
+            top_lines.append(f"• **[{h.source_label}] {h.title}**：{h.snippet}{loc_suffix}")
         return (
             f"共找到 **{len(hits)}** 筆與「{query}」相關的資料"
             f"（本機文件 {counts.get('local_file', 0)} · 系統業務資料 {counts.get('workbench_db', 0)} · 外網 {counts.get('web', 0)}）：\n"

@@ -27,6 +27,7 @@ from core.db import WorkbenchDB
 from services.workspace_memory import WorkspaceMemoryService
 from ui.icons import make_icon
 from ui.views.base_view import BaseModuleView
+from ui.widgets.common import linkify_local_paths_markdown, open_local_or_web_link
 
 
 # Candidate quick cards: (module_key, stack_index, icon_name, tag, title, desc, btn_text)
@@ -261,6 +262,9 @@ class HomeView(BaseModuleView):
 
         self.lbl_mem_answer = QLabel("")
         self.lbl_mem_answer.setTextFormat(Qt.TextFormat.MarkdownText)
+        self.lbl_mem_answer.setOpenExternalLinks(False)
+        self.lbl_mem_answer.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        self.lbl_mem_answer.linkActivated.connect(open_local_or_web_link)
         self.lbl_mem_answer.setWordWrap(True)
         self.lbl_mem_answer.setStyleSheet(
             "background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 8px 10px; color: #1E293B;"
@@ -499,7 +503,7 @@ class HomeView(BaseModuleView):
         def _done(ans: object) -> None:
             self.btn_mem_ask.setEnabled(True)
             self.btn_mem_ask.setText("問 AI ／ 教習慣")
-            self.lbl_mem_answer.setText(str(ans or ""))
+            self.lbl_mem_answer.setText(linkify_local_paths_markdown(str(ans or "")))
             self.lbl_mem_answer.setVisible(True)
             self.on_refresh()
 

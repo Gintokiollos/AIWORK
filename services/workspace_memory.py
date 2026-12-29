@@ -14,11 +14,13 @@ from __future__ import annotations
 import hashlib
 import re
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from core.config import AppConfig
 from core.db import WorkbenchDB
 from core.llm_adapter import LLMAdapter
+from core.paths import get_archives_dir, get_data_dir, get_exports_dir
 
 _TEACH_PREFIX_RE = re.compile(
     r"^(?:請?記住|幫我記住|記一下|以後|之後|從現在起|習慣上|規定|原則上|一律|記得)[:：，,\s]*(.+)$"
@@ -267,9 +269,20 @@ class WorkspaceMemoryService:
         quotes = self.db.list_quotes(10)
         if quotes:
             lines.append("【近期報價】" + "；".join(
-                f"{q['quote_no']} {q['customer_name']} 總額{q['grand_total']}"
+                f"{q['quote_no']} {q['customer_name']} 總額{q['grand_total']} 路徑:{q.get('export_path', '')}"
                 for q in quotes
             ))
+        logs = self.db.list_task_logs(12)
+        if logs:
+            lines.append("【近期檔案輸出路徑】" + "；".join(
+                f"{x['title']}:{x['output_path']}" for x in logs if x.get("output_path")
+            ))
+        lines.append(
+            f"【常用系統資料夾路徑】輸出資料夾：{get_exports_dir().resolve()}；"
+            f"歸檔資料夾：{get_archives_dir().resolve()}；"
+            f"物資 CSV：{get_data_dir().resolve() / 'inventory' / 'cleaning_inventory.csv'}；"
+            f"物資留痕照片：{get_data_dir().resolve() / 'inventory' / 'photos'}"
+        )
         return "\n".join(lines)
 
     def ask_workspace(self, question: str) -> str:
@@ -292,6 +305,7 @@ class WorkspaceMemoryService:
             sys_prompt = (
                 "你是這家公司的 AI 數據管家，已學習系統內所有模組（物資清點、外勤派班、人力資源、報價、監控、知識庫與紀錄）的真實數據。"
                 "請嚴格根據下方數據快照用簡潔繁體中文回答使用者問題，不要編造不存在的數字。"
+                "如果使用者詢問某個文件、報表或資料夾在哪裡，請務必附上完整本機 Windows 路徑，讓系統自動轉成可點擊開啟的超連結。"
             )
             try:
                 return self.llm.chat(sys_prompt, f"{digest}\n\n使用者問題：{q}", temperature=0.2)
@@ -301,6 +315,21 @@ class WorkspaceMemoryService:
         # Deterministic grounded answer when offline or as fallback
         ql = q.lower()
         parts: List[str] = []
+        if any(k in ql for k in ("在哪", "位置", "資料夾", "文件", "檔案", "路徑", "csv", "照片")):
+            found_links: List[str] = []
+            inv_csv = get_data_dir().resolve() / "inventory" / "cleaning_inventory.csv"
+            inv_photos = get_data_dir().resolve() / "inventory" / "photos"
+            found_links.append(f"• **輸出資料夾**：{get_exports_dir().resolve()}")
+            found_links.append(f"• **文檔歸檔資料夾**：{get_archives_dir().resolve()}")
+            if inv_csv.exists():
+                found_links.append(f"• **清潔物資即時 CSV**：{inv_csv}")
+            if inv_photos.exists():
+                found_links.append(f"• **物資留痕照片夾**：{inv_photos}")
+            for lg in self.db.list_task_logs(10):
+                op = str(lg.get("output_path") or "").strip()
+                if op and Path(op).exists():
+                    found_links.append(f"• **{lg.get('title', '近期輸出')}**：{op}")
+            parts.append("📂 **相關本機資料夾與檔案位置（點擊直接開啟）**：\n" + "\n".join(found_links[:8]))
         if any(k in ql for k in ("習慣", "偏好", "記得什麼", "學到")):
             habits = snap.get("habits") or []
             if habits:

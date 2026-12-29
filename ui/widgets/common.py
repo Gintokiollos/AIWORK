@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -50,6 +51,42 @@ def reveal_in_file_manager(path: Path | str) -> None:
     else:
         target = p.parent if p.is_file() else p
         subprocess.Popen(["xdg-open", str(target)])
+
+
+_WIN_PATH_RE = re.compile(r"(?<!file:///)(?<!\()([A-Za-z]:\\[^\s<>\"'\]\)）」，。；;]+)")
+
+
+def linkify_local_paths_markdown(text: str) -> str:
+    """Turn bare Windows file/folder paths in AI replies into clickable file:/// markdown links."""
+    raw = str(text or "")
+    if not raw:
+        return ""
+
+    def _repl(m: re.Match[str]) -> str:
+        p_str = m.group(1).rstrip(".,;:!?`'\"")
+        uri = QUrl.fromLocalFile(p_str).toString()
+        label = Path(p_str).name or p_str
+        return f"[{label}（點擊開啟位置）]({uri})"
+
+    return _WIN_PATH_RE.sub(_repl, raw)
+
+
+def open_local_or_web_link(href: str) -> bool:
+    """Open a clicked file:/// link in OS file manager, or http(s):// link in browser."""
+    raw = str(href or "").strip()
+    if not raw:
+        return False
+    if raw.startswith(("http://", "https://")):
+        return bool(QDesktopServices.openUrl(QUrl(raw)))
+    if raw.lower().startswith("file://"):
+        local_p = QUrl(raw).toLocalFile()
+        if local_p and Path(local_p).exists():
+            reveal_in_file_manager(local_p)
+            return True
+    elif Path(raw).exists():
+        reveal_in_file_manager(raw)
+        return True
+    return False
 
 
 def show_friendly_error(parent: QWidget | None, title: str, detail: str, next_step: str = "") -> None:

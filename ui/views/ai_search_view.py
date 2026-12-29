@@ -29,6 +29,8 @@ from ui.widgets.common import (
     FlowLayout,
     configure_accessible_table,
     create_step_guide,
+    linkify_local_paths_markdown,
+    open_local_or_web_link,
     reveal_in_file_manager,
     show_friendly_error,
 )
@@ -122,6 +124,9 @@ class AISearchView(BaseModuleView):
         a_hdr.setStyleSheet("font-weight: 800; color: #0F2A4A; font-size: 10pt;")
         self.lbl_answer = QLabel("請在上方輸入您想找的資料，按下「AI 開始搜尋」。")
         self.lbl_answer.setTextFormat(Qt.TextFormat.MarkdownText)
+        self.lbl_answer.setOpenExternalLinks(False)
+        self.lbl_answer.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        self.lbl_answer.linkActivated.connect(open_local_or_web_link)
         self.lbl_answer.setWordWrap(True)
         self.lbl_answer.setStyleSheet("color: #1E293B; line-height: 1.5;")
         a_lay.addWidget(a_hdr)
@@ -185,7 +190,7 @@ class AISearchView(BaseModuleView):
         if not isinstance(res, AISearchResult):
             return
         self._last_hits = list(res.hits)
-        self.lbl_answer.setText(res.ai_answer)
+        self.lbl_answer.setText(linkify_local_paths_markdown(res.ai_answer))
         self.table.setRowCount(len(res.hits))
         for r, h in enumerate(res.hits):
             vals = [h.source_label, h.title, h.snippet, h.location]
