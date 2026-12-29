@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AIWORK 完整圖文使用教學網站（v1.0.14）</title>
+<title>AIWORK 完整圖文使用教學網站（v1.0.15）</title>
 <style>
   :root {
     --navy:#0F2A4A; --blue:#2563EB; --teal:#0D9488; --red:#E11D48; --amber:#D97706;
@@ -130,7 +130,7 @@
 <aside class="sidebar" id="sidebar">
   <div class="brand">
     <h1>⚡ AIWORK 使用教學</h1>
-    <div class="ver">企業多模態 AI 工作台 · v1.0.14</div>
+    <div class="ver">企業多模態 AI 工作台 · v1.0.15</div>
   </div>
   <div class="search-wrap">
     <input type="text" id="docSearch" placeholder="搜尋功能（如：報價、.doc、藍卡、QR Code）…" oninput="filterSections()">
@@ -188,18 +188,18 @@
     <section class="doc-sec" id="quickstart">
       <span class="sec-badge">第 1 章 · 新手必看</span>
       <h2>快速上手：先設定公司 API Key，3 分鐘開工</h2>
-      <p class="lead">免安裝 Python、免輸入指令！解壓 <code>AIWORK-Windows-v1.0.14.zip</code> 後雙擊 <code>AIWORK.exe</code> 即可啟動。</p>
+      <p class="lead">免安裝 Python、免輸入指令！解壓 <code>AIWORK-Windows-v1.0.15.zip</code> 後雙擊 <code>AIWORK.exe</code>，點右上角「<strong>快速設定</strong>」30 秒即可開工。</p>
       <div class="tip">
-        🔑 <strong>第一步：設定公司提供的 AI 金鑰（API Key）</strong><br>
-        1. 點右上角「<strong>系統設定</strong>」→ 切到「<strong>進階／資訊人員連線設定</strong>」分頁。<br>
-        2. <strong>服務網址</strong>：優先填寫公司提供的預設網址 <code>https://router.gpufree.cn/v1</code>（新安裝已自動預填）。<br>
-        3. <strong>API 金鑰</strong>：貼上公司發給您的 API Key → 按右下角「<strong>儲存設定</strong>」（系統會自動加密保存，之後免重複輸入）。
+        🔑 <strong>最推薦：用「30 秒快速設定精靈」一次搞定</strong><br>
+        1. 點右上角綠色「<strong>快速設定</strong>」（或首頁「<strong>30 秒新手設定</strong>」）。<br>
+        2. <strong>步驟 1</strong>：點大卡片選擇貴司類型（清潔／工程／物業／商務），自動隱藏多餘模組。<br>
+        3. <strong>步驟 2</strong>：服務網址已預填公司預設 <code>https://router.gpufree.cn/v1</code>，直接貼上 API Key → 點「<strong>儲存並開始使用 →</strong>」（自動加密保存，之後免重填）。
       </div>
-      <h3>實操動圖：系統設定填入公司網址與 API Key</h3>
-      <img class="shot" src="assets/gif_09_settings_api.gif" alt="實操動圖：系統設定填入公司服務網址與 API Key 並儲存">
-      <h3>實操動圖：首頁全站 AI 數據自我學習管家</h3>
-      <p>系統自動學習派班、清潔物資、報價、巡查、人事與知識庫等全站最新數據，在首頁直接輸入白話提問即可跨模組回答：</p>
-      <img class="shot" src="assets/gif_08_ai_memory.gif" alt="實操動圖：首頁全站 AI 數據自我學習管家">
+      <h3>實操動圖 1：30 秒新手快速設定精靈（選公司模版＋貼 API Key）</h3>
+      <img class="shot" src="assets/gif_15_quick_setup.gif" alt="實操動圖：30 秒新手快速設定精靈選擇公司模版並填入 API Key">
+      <h3>實操動圖 2：全站 AI 習慣自學習管家（越用越聰明，全模組自動套用）</h3>
+      <p>系統會自動從您的操作中學習習慣（常用物資單位、歸檔資料夾、客戶幣別等），也可點一鍵試用膠囊或直接輸入「<code>記住：以後報價摘要一律用三點條列</code>」永久教 AI，並可點「<strong>管理已學習慣</strong>」隨時檢視或刪除：</p>
+      <img class="shot" src="assets/gif_08_ai_memory.gif" alt="實操動圖：首頁全站 AI 數據自我學習管家與教 AI 習慣">
       <ol class="big-steps">
         <li><strong>① 填入公司 API Key（右上角「系統設定」）</strong>：服務網址填 <code>https://router.gpufree.cn/v1</code> 並貼上 API Key 存檔，即可啟用全部 AI 功能。</li>
         <li><strong>② 選擇行業模版（左下角）</strong>：點選貴司類型（例如「工程／機電公司」或「清潔／外判服務公司」），用不到的功能會立刻從側邊欄與首頁隱藏。</li>
@@ -318,7 +318,7 @@
     <section class="doc-sec" id="dispatch">
       <span class="sec-badge teal">第 5B 章 · 外勤第 2～4 步：派班 → 上傳照片 → 主管驗收</span>
       <h2>外勤派班、多張實景照片打卡與主管驗收</h2>
-      <p class="lead">員工完成綁定公司後，主管即可指派任務給該員工 → 員工 4G/5G 上傳到場打卡照與多張完工照（最多 12 張）→ 左下角小格縮圖預覽＋點擊開相簿 → 主管驗收並匯出客戶完工報告。</p>
+      <p class="lead">員工完成綁定公司後，上方按鈕直接照真實順序編號 <strong>① 開啟手機打卡 → ② 員工綁定 QR Code → ③ 新增派班任務</strong>，主管照順序點絕不點反，員工拍照回傳後即可於右側核對驗收。</p>
       <img class="shot" src="assets/gif_05_dispatch.gif" alt="實操動圖：員工掃碼綁定公司 → 主管派班 → 員工上傳打卡照與完工照 → 主管驗收通過">
       <ol class="big-steps">
         <li><strong>① 員工先綁定公司</strong>：主管點「員工綁定 QR Code」讓員工完成掃碼綁定（見第 5 章）。</li>
@@ -335,7 +335,7 @@
       <p class="lead">不用手動填表！直接用白話輸入「剛入庫漂白水 30 瓶、手套 50 雙、垃圾袋 20 卷」，系統自動解析並永久存入本機資料庫，同時即時同步寫入 Excel 友善的 <code>data/inventory/cleaning_inventory.csv</code>。</p>
       <img class="shot" src="assets/gif_06_inventory.gif" alt="實操動圖：清潔物資對話框自動入庫與盤點並同步寫入 CSV">
       <ol class="big-steps">
-        <li><strong>① 在對話框直接打字</strong>：支援一次輸入多種物資的入庫、領用出庫或實盤清點（例如「入庫漂白水 30 瓶，清潔手套 50 雙；領用 5 瓶漂白水去皇朝廣場」）。</li>
+        <li><strong>① 點範例句型或直接打字</strong>：對話框下方提供「<code>+ 進貨入庫</code> / <code>- 現場領用</code> / <code>盤點餘量</code>」一鍵句型範例，看一眼就會輸入。</li>
         <li><strong>② 按「AI 自動入庫並更新 CSV」</strong>：系統自動拆解品名、數量、單位與動作，即時更新庫存明細與低庫存紅字預警。</li>
         <li><strong>③ 永久留檔與開啟即時 CSV</strong>：資料永久保存於 <code>data/workbench.db</code> 與 <code>data/inventory/cleaning_inventory.csv</code>，重啟不會清空；點「開啟即時 CSV 檔案」即可用 Excel 直接檢視交帳。</li>
       </ol>
@@ -396,8 +396,9 @@
       <span class="sec-badge">第 9 章 · 內部文件底座</span>
       <h2>文檔拆解歸檔、舊版 .doc 支援與企業知識庫</h2>
       <p class="lead">把散落各處的公司 Word、Excel、PDF 整理歸檔，並變成「嚴格附原文出處、絕不胡編」的公司專屬問答秘書。</p>
-      <h3>實操動圖 1：AI 對話式文檔自動歸檔</h3>
-      <img class="shot" src="assets/gif_04_doc_ai.gif" alt="實操動圖：AI 對話框調用預設工具自動歸檔移動檔案">
+      <h3>實操動圖 1：簡化單排版 AI 文檔自動歸檔（一鍵常用指令）</h3>
+      <p>主畫面精簡為單排 AI 歸檔列並內建「按公司自動歸類 / 按文件類型歸類 / PDF 集中歸檔」一鍵按鈕，進階規則預設收合不佔畫面：</p>
+      <img class="shot" src="assets/gif_04_doc_ai.gif" alt="實操動圖：簡化單排版 AI 對話框與一鍵常用歸檔指令">
       <h3>實操動圖 2：企業知識庫白話問答與原文出處核對</h3>
       <img class="shot" src="assets/gif_13_kb.gif" alt="實操動圖：企業知識庫輸入問題查詢並展開原文出處">
       <ol class="big-steps">
