@@ -13,6 +13,7 @@ from PySide6.QtCore import QDate, QSettings, QTime, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QButtonGroup,
     QCheckBox,
     QComboBox,
@@ -51,6 +52,7 @@ from ui.widgets.common import (
     FlowLayout,
     configure_accessible_table,
     create_step_guide,
+    reveal_in_file_manager,
     show_export_success_dialog,
     show_friendly_error,
 )
@@ -133,6 +135,75 @@ class _MetricTile(QFrame):
         self.val_lbl.setText(value)
 
 
+class _ConciseReportDialog(QDialog):
+    """In-app viewer displaying the AI-synthesized concise executive report right after export/push."""
+
+    def __init__(
+        self,
+        title: str,
+        report_markdown: str,
+        subtitle: str = "",
+        html_path: Optional[Path] = None,
+        secondary_path: Optional[Path] = None,
+        secondary_label: str = "開啟 Excel 報表",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(760, 560)
+        self._report_text = report_markdown
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+
+        if subtitle:
+            sub_lbl = QLabel(subtitle)
+            sub_lbl.setWordWrap(True)
+            sub_lbl.setStyleSheet("color: #475569; font-size: 9.5pt;")
+            lay.addWidget(sub_lbl)
+
+        self.viewer = QTextBrowser()
+        self.viewer.setOpenExternalLinks(True)
+        self.viewer.document().setDefaultStyleSheet(
+            "body { font-size: 10.5pt; line-height: 1.65; } "
+            "h2 { color: #3F6212; margin-top: 12px; margin-bottom: 6px; } "
+            "li { margin-bottom: 4px; }"
+        )
+        self.viewer.setMarkdown(report_markdown or "（尚未產生報告內容）")
+        lay.addWidget(self.viewer, 1)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        if html_path and Path(html_path).exists():
+            b_html = QPushButton("開啟網頁版簡報")
+            b_html.setProperty("primary", True)
+            b_html.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(html_path).resolve()))))
+            btn_row.addWidget(b_html)
+        if secondary_path and Path(secondary_path).exists():
+            b_sec = QPushButton(secondary_label)
+            b_sec.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(secondary_path).resolve()))))
+            btn_row.addWidget(b_sec)
+        b_copy = QPushButton("複製精簡報告")
+        b_copy.clicked.connect(self._copy_text)
+        btn_row.addWidget(b_copy)
+        target_dir_file = html_path or secondary_path
+        if target_dir_file and Path(target_dir_file).exists():
+            b_dir = QPushButton("開啟輸出資料夾")
+            b_dir.clicked.connect(lambda: reveal_in_file_manager(Path(target_dir_file)))
+            btn_row.addWidget(b_dir)
+        btn_row.addStretch(1)
+        b_close = QPushButton("關閉")
+        b_close.clicked.connect(self.accept)
+        btn_row.addWidget(b_close)
+        lay.addLayout(btn_row)
+
+    def _copy_text(self) -> None:
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(self._report_text)
+
+
 class _NumericTableItem(QTableWidgetItem):
     """QTableWidgetItem that sorts numerically using UserRole+1 float values."""
 
@@ -207,7 +278,7 @@ class KeywordReportView(BaseModuleView):
         self.btn_push = QPushButton("推送簡報…")
         self.btn_push.setEnabled(False)
         self.btn_push.clicked.connect(self._on_push_digest)
-        self.btn_export = QPushButton("匯出報表")
+        self.btn_export = QPushButton("匯出簡報（AI 精簡報告）")
         self.btn_export.setEnabled(False)
         self.btn_export.clicked.connect(self.on_export_action)
         self.btn_toggle_right = QPushButton("顯示摘要面板")
@@ -540,15 +611,17 @@ class KeywordReportView(BaseModuleView):
             self.emit_count_summary("資料筆數：-")
 
         if is_web:
+            self.btn_export.setText("匯出簡報（AI 精簡報告）")
             self.step_guide.setText(
                 "操作步驟（外網搜尋模式）：1. 開啟「允許聯網搜尋外網」並輸入關鍵詞  →  "
-                "2. 按「開始搜尋與整理」  →  3. 選中文章／視頻後點擊右側「一鍵轉 AI 短片」自動下載整理並生成短片"
+                "2. 按「開始搜尋與整理」  →  3. 點「匯出簡報（AI 精簡報告）」由 AI 深度理解來源並產出精簡報告"
             )
             self.tile_third.set_metric("來源網站數", "-")
         else:
+            self.btn_export.setText("匯出報表（AI 精簡報告）")
             self.step_guide.setText(
                 "操作步驟（本地表格模式）：1. 選擇本地 CSV / Excel 數據檔  →  "
-                "2. 左側輸入關鍵詞與日期並點擊藍色「開始搜尋與整理」  →  3. 核對統計數字後匯出報表"
+                "2. 左側輸入關鍵詞與日期並點擊藍色「開始搜尋與整理」  →  3. 點「匯出報表（AI 精簡報告）」"
             )
             self.tile_third.set_metric("命中金額加總", "-")
 
@@ -831,28 +904,37 @@ class KeywordReportView(BaseModuleView):
 
     def on_export_action(self) -> None:
         if not self.current_report or self.current_report.search_mode != self._mode:
-            show_friendly_error(self, "尚無目前模式的報表", "請先在目前模式下執行「開始搜尋與整理」，再匯出報表。")
+            show_friendly_error(self, "尚無目前模式的報表", "請先在目前模式下執行「開始搜尋與整理」，再匯出簡報。")
             return
         self.run_in_background(
             self.service.export_report,
             self.current_report,
             output_dir=get_exports_dir("keyword_reports"),
-            pass_callbacks=False,
             on_success=self._on_export_done,
-            on_error=lambda err: show_friendly_error(self, "報表匯出失敗", err),
+            on_error=lambda err: show_friendly_error(self, "簡報匯出失敗", err),
         )
 
     def _on_export_done(self, paths: tuple[Path, Path]) -> None:
         xlsx_p, html_p = paths
-        self._last_output_path = xlsx_p
-        self.status_message.emit("已匯出 Excel 與網頁版報表。")
-        show_export_success_dialog(
-            self,
-            "報表匯出完成",
-            f"已成功產出 Excel 與網頁版報告。\nExcel：{xlsx_p}\n網頁版：{html_p}",
-            primary_file=xlsx_p,
-            preview_file=html_p,
+        self._last_output_path = html_p
+        concise_md = (
+            (self.current_report.ai_executive_report or self.current_report.narrative_summary)
+            if self.current_report
+            else ""
         )
+        if concise_md:
+            self.summary_view.setMarkdown(concise_md)
+        self.status_message.emit("AI 已完成來源內容理解並產出精簡報告與 Excel／網頁版簡報。")
+        dlg = _ConciseReportDialog(
+            title="AI 精簡情報報告（已完成匯出）",
+            report_markdown=concise_md,
+            subtitle=f"已同步儲存網頁版簡報（{html_p.name}）與 Excel 明細（{xlsx_p.name}）。",
+            html_path=html_p,
+            secondary_path=xlsx_p,
+            secondary_label="開啟 Excel 明細",
+            parent=self,
+        )
+        dlg.exec()
 
     def _on_push_digest(self) -> None:
         if not self.current_report or self.current_report.search_mode != "web":
@@ -908,21 +990,30 @@ class KeywordReportView(BaseModuleView):
             self.current_report,
             webhook_url=webhook_ed.text().strip(),
             smtp_config=smtp_cfg,
-            pass_callbacks=False,
             on_success=self._on_push_done,
             on_error=lambda err: show_friendly_error(self, "簡報推送失敗", err),
         )
 
     def _on_push_done(self, res: PushResult) -> None:
         self._last_output_path = Path(res.digest_html_path) if res.digest_html_path else None
-        self.status_message.emit(res.message)
-        show_export_success_dialog(
-            self,
-            f"情報簡報推送完成（{res.channel}）",
-            f"{res.message}\n\n網頁簡報：{res.digest_html_path}\nMarkdown：{res.digest_md_path}",
-            primary_file=res.digest_html_path,
-            preview_file=res.digest_md_path,
+        concise_md = (
+            (self.current_report.ai_executive_report or self.current_report.narrative_summary)
+            if self.current_report
+            else ""
         )
+        if concise_md:
+            self.summary_view.setMarkdown(concise_md)
+        self.status_message.emit(res.message)
+        dlg = _ConciseReportDialog(
+            title=f"AI 精簡情報簡報（{res.channel}）",
+            report_markdown=concise_md,
+            subtitle=res.message,
+            html_path=Path(res.digest_html_path) if res.digest_html_path else None,
+            secondary_path=Path(res.digest_md_path) if res.digest_md_path else None,
+            secondary_label="開啟 Markdown 簡報",
+            parent=self,
+        )
+        dlg.exec()
 
     def _on_daily_schedule_changed(self, enabled: bool) -> None:
         self.daily_time_edit.setEnabled(bool(enabled))

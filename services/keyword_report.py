@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import html as html_lib
 import io
 import re
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -18,10 +21,60 @@ from openpyxl.styles import Font
 from core.db import WorkbenchDB
 from core.file_parsers import read_text_with_fallback
 from core.llm_adapter import LLMAdapter
-from core.notifier import PushResult, push_digest
+from core.notifier import PushResult, compute_deadline_countdown, push_digest
 from core.paths import get_exports_dir
-from core.sanitize import clean_xml_text
+from core.sanitize import clean_xml_text, is_safe_http_url
 from core.web_search_adapter import WebSearchAdapter, WebSearchItem
+
+_SCRIPT_STYLE_RE = re.compile(
+    r"(?is)<(?:script|style|noscript|svg|nav|footer|header)[^>]*>.*?</(?:script|style|noscript|svg|nav|footer|header)>"
+)
+_HTML_COMMENT_RE = re.compile(r"(?s)<!--.*?-->")
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_MULTI_WS_RE = re.compile(r"\s+")
+
+
+def _fetch_source_excerpt(url: str, timeout: float = 4.5, max_chars: int = 1200) -> str:
+    """Safely fetch and extract plain-text body excerpt from a public web source URL."""
+    clean_url = (url or "").strip()
+    if not clean_url or not is_safe_http_url(clean_url):
+        return ""
+    try:
+        req = urllib.request.Request(
+            clean_url,
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                ),
+                "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
+                "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.7",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            if ctype and not any(t in ctype for t in ("text/", "html", "xml", "json")):
+                return ""
+            raw = resp.read(180_000)
+        text = ""
+        for enc in ("utf-8", "utf-8-sig", "cp950", "gb18030"):
+            try:
+                text = raw.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        if not text:
+            text = raw.decode("utf-8", errors="replace")
+        text = _HTML_COMMENT_RE.sub(" ", text)
+        text = _SCRIPT_STYLE_RE.sub(" ", text)
+        text = _HTML_TAG_RE.sub(" ", text)
+        text = html_lib.unescape(text)
+        text = _MULTI_WS_RE.sub(" ", text).strip()
+        if len(text) > max_chars:
+            text = text[:max_chars].rstrip() + "…"
+        return text
+    except Exception:
+        return ""
 
 _JINJA_ENV = Environment(autoescape=True)
 
@@ -99,8 +152,8 @@ REPORT_HTML_TEMPLATE = """<!DOCTYPE html>
     {% endif %}
   </div>
 
-  <h2>分析摘要</h2>
-  <div class="summary">{{ report.narrative_summary }}</div>
+  <h2>AI 精簡理解報告</h2>
+  <div class="summary" style="background: #f7fee7; border-left: 4px solid #65a30d; line-height: 1.75;">{{ report.ai_executive_report or report.narrative_summary }}</div>
 
   <h2>月份趨勢統計</h2>
   <table>
@@ -172,6 +225,7 @@ class KeywordReportResult:
     by_product_line: List[Dict[str, Any]] = field(default_factory=list)
     matched_records: List[Dict[str, Any]] = field(default_factory=list)
     narrative_summary: str = ""
+    ai_executive_report: str = ""
     search_mode: str = "local"  # "web" | "local"
     online_enabled: bool = False
     warnings: List[str] = field(default_factory=list)
@@ -651,9 +705,194 @@ class KeywordReportService:
                 return fallback
         return fallback
 
+    def synthesize_concise_report(
+        self,
+        report: KeywordReportResult,
+        *,
+        fetch_source_pages: bool = True,
+        max_pages: int = 5,
+        page_fetcher: Optional[Callable[[str], str]] = None,
+        progress_cb: Optional[Callable[[int, int, str], None]] = None,
+    ) -> str:
+        """Read top source contents and synthesize a concise executive report via AI (with deterministic fallback)."""
+        if progress_cb:
+            progress_cb(1, 3, "正在讀取來源內容重點…")
+
+        kw_str = "、".join(report.keywords) or "全部"
+        records = [r for r in (report.matched_records or []) if isinstance(r, dict)]
+        use_llm = bool(self.llm.is_live or self.llm._raw_caller is not None)
+
+        if report.search_mode == "web":
+            if not records:
+                concise = (
+                    f"## 一、核心結論\n"
+                    f"本次針對「{kw_str}」未檢索到有效的外網公開來源，建議放寬關鍵詞或調整日期範圍後重新搜尋。"
+                )
+                report.ai_executive_report = concise
+                return concise
+
+            top_recs = records[: max(1, min(len(records), 10))]
+            page_excerpts: Dict[str, str] = {}
+            should_fetch = bool(
+                fetch_source_pages
+                and report.online_enabled
+                and (page_fetcher is not None or use_llm)
+            )
+            if should_fetch:
+                urls_to_fetch: List[str] = []
+                for rec in top_recs:
+                    u = str(rec.get("url") or "").strip()
+                    if u and u not in urls_to_fetch and is_safe_http_url(u):
+                        urls_to_fetch.append(u)
+                    if len(urls_to_fetch) >= max_pages:
+                        break
+                if urls_to_fetch:
+                    fetcher = page_fetcher or _fetch_source_excerpt
+                    with ThreadPoolExecutor(max_workers=min(5, len(urls_to_fetch))) as pool:
+                        fut_map = {pool.submit(fetcher, u): u for u in urls_to_fetch}
+                        for fut in as_completed(fut_map):
+                            u = fut_map[fut]
+                            try:
+                                txt = (fut.result() or "").strip()
+                                if txt:
+                                    page_excerpts[u] = txt
+                            except Exception:
+                                pass
+
+            if progress_cb:
+                progress_cb(2, 3, "AI 正在深度理解來源並撰寫精簡報告…")
+
+            source_blocks: List[str] = []
+            for idx, rec in enumerate(top_recs, start=1):
+                u = str(rec.get("url") or "").strip()
+                dl = str(rec.get("deadline") or "").strip()
+                cd = compute_deadline_countdown(dl) if dl else ""
+                dl_info = f"｜截標：{dl}（{cd}）" if dl and cd else (f"｜截標：{dl}" if dl else "")
+                excerpt = page_excerpts.get(u, "")
+                block = (
+                    f"[{idx}] 類型：{rec.get('item_type') or rec.get('channel') or '情報'}｜"
+                    f"來源：{rec.get('source') or '未知'}｜日期：{rec.get('date') or '未標註'}｜"
+                    f"相關度：{rec.get('relevance_score', 0)}分{dl_info}\n"
+                    f"標題：{rec.get('title') or ''}\n"
+                    f"搜尋摘要：{rec.get('snippet') or '（無）'}\n"
+                    f"網址：{u or '（無）'}"
+                )
+                if excerpt:
+                    block += f"\n原文內容摘錄：{excerpt[:900]}"
+                source_blocks.append(block)
+
+            # Deterministic concise fallback (always structured and immediately readable)
+            tenders = [
+                r for r in top_recs
+                if (r.get("item_type") == "公開標書" or r.get("channel") == "公開標書")
+            ]
+            top_sources = "、".join(f"{r['group']}({r['count']})" for r in report.by_region[:4])
+            fb_lines = [
+                "## 一、核心結論",
+                f"本次針對「{kw_str}」共整理出 {report.matched_rows} 筆有效來源（涵蓋 {len(report.by_region)} 個網站：{top_sources or '多來源'}），其中包含 {len(tenders)} 筆標書／招標項目"
+                + (f"，並已深度讀取 {len(page_excerpts)} 篇來源內文。" if page_excerpts else "。"),
+                "",
+                "## 二、重點項目精選",
+            ]
+            for idx, rec in enumerate(top_recs[:5], start=1):
+                dl = str(rec.get("deadline") or "").strip()
+                cd = compute_deadline_countdown(dl) if dl else ""
+                dl_str = f"｜截標 {dl}（{cd}）" if dl and cd else (f"｜截標 {dl}" if dl else "")
+                snip = str(rec.get("snippet") or "").strip()
+                u = str(rec.get("url") or "").strip()
+                body_hint = page_excerpts.get(u, "")[:140] or snip[:140]
+                fb_lines.append(
+                    f"{idx}. **[{rec.get('source') or '來源'}｜相關度 {rec.get('relevance_score', 0)} 分{dl_str}]** {rec.get('title') or ''}"
+                )
+                if body_hint:
+                    fb_lines.append(f"   - 內容重點：{body_hint}")
+            fb_lines.extend([
+                "",
+                "## 三、建議行動",
+                f"- 優先審閱相關度最高的前 {min(3, len(top_recs))} 筆來源原文，確認截標時間與投標資格條件。",
+                "- 若需與團隊確認是否跟進，可直接轉發本簡報網頁版或勾選主管審核批示欄。",
+            ])
+            fallback = "\n".join(fb_lines)
+
+            if use_llm:
+                sys_prompt = (
+                    "你是資深企業情報與招標分析顧問。請仔細閱讀以下搜尋到的標書與行業情報來源（包含實際抓取的原文內容摘錄），"
+                    "為忙碌的主管撰寫一份「1 分鐘讀完的精簡報告」（繁體中文 Markdown）。\n"
+                    "固定輸出三個小節：\n"
+                    "## 一、核心結論\n（用 2～3 句話直接點出本次最重要的商機、標案或行業動向）\n"
+                    "## 二、重點項目精選\n（依重要度條列 3～6 筆最關鍵項目，每筆精簡寫出：單位/來源、核心內容與要求、截標日或時程）\n"
+                    "## 三、機會與建議行動\n（條列 2～4 點具體下一步建議，指出最應優先跟進的項目與需注意的時限或風險）\n"
+                    "規則：嚴格依據提供的來源內容，絕不編造數字、預算或截標日期；語氣俐落、去除廢話。"
+                )
+                usr_prompt = (
+                    f"監控關鍵詞：{kw_str}\n"
+                    f"共篩選有效來源：{report.matched_rows} 筆（深度讀取內文 {len(page_excerpts)} 篇）\n\n"
+                    + "\n\n---\n\n".join(source_blocks)
+                )
+                try:
+                    concise = (self.llm.complete_text(sys_prompt, usr_prompt, max_tokens=1100) or "").strip()
+                    if concise:
+                        report.ai_executive_report = concise
+                        return concise
+                except Exception:
+                    pass
+
+            report.ai_executive_report = fallback
+            return fallback
+
+        # Local CSV/Excel mode
+        if progress_cb:
+            progress_cb(2, 3, "AI 正在整理本地數據精簡報告…")
+        fallback_local = (
+            f"## 一、核心結論\n{report.narrative_summary or '已完成本地數據統計整理。'}\n\n"
+            f"## 二、關鍵數據指標\n"
+            f"- 有效命中：{report.matched_rows} 筆（原始 {report.total_raw_rows} 筆，重複 {report.duplicate_rows} 筆）\n"
+            f"- 金額總計：{report.amount_sum:,.2f}（平均 {report.amount_avg:,.2f}）\n\n"
+            f"## 三、建議行動\n"
+            f"- 核對缺漏欄位並聚焦金額與筆數最高的區域／產品線進行追蹤。"
+        )
+        if use_llm:
+            sys_prompt = (
+                "你是企業營運分析顧問。請依據程式算出的統計數據撰寫一份精簡的繁體中文 Markdown 報告，"
+                "分為「## 一、核心結論」「## 二、關鍵發現」「## 三、建議行動」三節，嚴禁改寫任何統計數字。"
+            )
+            usr_prompt = (
+                f"關鍵詞：{kw_str}\n原始筆數：{report.total_raw_rows}，命中：{report.matched_rows}，重複：{report.duplicate_rows}\n"
+                f"金額加總：{report.amount_sum}，平均：{report.amount_avg}\n"
+                f"月份趨勢：{report.monthly_trend[:12]}\n區域統計：{report.by_region[:8]}\n產品線：{report.by_product_line[:8]}\n"
+                f"缺漏欄位：{report.missing_field_counts}\n"
+            )
+            try:
+                concise = (self.llm.complete_text(sys_prompt, usr_prompt, max_tokens=800) or "").strip()
+                if concise:
+                    report.ai_executive_report = concise
+                    return concise
+            except Exception:
+                pass
+        report.ai_executive_report = fallback_local
+        return fallback_local
+
     def export_report(
-        self, report: KeywordReportResult, output_dir: Optional[Path] = None
+        self,
+        report: KeywordReportResult,
+        output_dir: Optional[Path] = None,
+        *,
+        synthesize_ai: bool = True,
+        fetch_source_pages: bool = True,
+        progress_cb: Optional[Callable[[int, int, str], None]] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
     ) -> tuple[Path, Path]:
+        if cancel_check and cancel_check():
+            raise InterruptedError("使用者已取消匯出簡報")
+        if synthesize_ai and not report.ai_executive_report:
+            self.synthesize_concise_report(
+                report,
+                fetch_source_pages=fetch_source_pages,
+                progress_cb=progress_cb,
+            )
+        if progress_cb:
+            progress_cb(3, 3, "正在產出網頁版精簡報告與 Excel 報表…")
+
         out_dir = Path(output_dir) if output_dir else get_exports_dir("keyword_reports")
         out_dir.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -688,7 +927,7 @@ class KeywordReportService:
             ws_sum.append(["命中金額加總", report.amount_sum])
             ws_sum.append(["命中平均金額", report.amount_avg])
         ws_sum.append(["缺漏欄位統計", clean_xml_text(str(report.missing_field_counts))])
-        ws_sum.append(["管理摘要", clean_xml_text(report.narrative_summary)])
+        ws_sum.append(["AI 精簡報告", clean_xml_text(report.ai_executive_report or report.narrative_summary)])
 
         ws_m = wb.create_sheet("月份趨勢")
         if report.search_mode == "web":
@@ -753,13 +992,28 @@ class KeywordReportService:
         webhook_url: str = "",
         smtp_config: Optional[Dict[str, Any]] = None,
         output_dir: Optional[Path] = None,
+        *,
+        synthesize_ai: bool = True,
+        fetch_source_pages: bool = True,
+        progress_cb: Optional[Callable[[int, int, str], None]] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
     ) -> PushResult:
-        """Format digest briefing and push via Webhook/SMTP (with safe local archive fallback)."""
+        """Synthesize concise AI report from sources, format digest briefing, and push via Webhook/SMTP."""
+        if cancel_check and cancel_check():
+            raise InterruptedError("使用者已取消推送簡報")
+        if synthesize_ai and not report.ai_executive_report:
+            self.synthesize_concise_report(
+                report,
+                fetch_source_pages=fetch_source_pages,
+                progress_cb=progress_cb,
+            )
+        if progress_cb:
+            progress_cb(3, 3, "正在產生與推送精簡簡報…")
         title = f"行業情報與標書簡報（{'、'.join(report.keywords) or '綜合'}）"
         res = push_digest(
             title=title,
             keywords=report.keywords,
-            summary=report.narrative_summary,
+            summary=report.ai_executive_report or report.narrative_summary,
             records=report.matched_records,
             webhook_url=webhook_url,
             smtp_config=smtp_config,
