@@ -58,3 +58,28 @@ def test_smart_quote_drop_routes_all_four_material_types(tmp_path: Path, monkeyp
     assert "大理石地面拋光服務" in res["inquiry_text"]
     assert res["indexed_refs"] == 1
     assert len(db.list_kb_documents()) == 1
+
+    # 5. Dropping NEW pricelist, NEW template, and SAME-NAME updated reference MUST overwrite old ones
+    pl_new = tmp_path / "2027新價目表.csv"
+    pl_new.write_text(
+        "sku,name,category,unit,unit_price,max_discount,tax_rate\n"
+        "NEW-99,全新冷氣清洗服務,清潔,台,900,0.10,0.05\n",
+        encoding="utf-8",
+    )
+    tpl_new = tmp_path / "新版報價單範本.docx"
+    d2 = Document()
+    d2.add_paragraph("2027 新版正式報價單 QUOTATION 有效期限 30 天 簽名確認")
+    d2.save(tpl_new)
+
+    sub_dir = tmp_path / "v2"
+    sub_dir.mkdir()
+    ref_v2 = sub_dir / "環保藥劑安全手冊.txt"
+    ref_v2.write_text("2027 最新第二版環保消毒劑安全手冊。", encoding="utf-8")
+
+    res2 = svc.classify_and_ingest_files([pl_new, tpl_new, ref_v2], kb_service=kb)
+    assert res2["imported_products"] == 1
+    prods = db.list_products(include_inactive=True)
+    assert [p["sku"] for p in prods] == ["NEW-99"]  # Old CLN-01/CLN-02 cleanly overwritten!
+    assert cfg.quote_template_path == str(tpl_new.resolve())
+    assert len(db.list_kb_documents()) == 1  # Same-name KB doc overwritten, not duplicated!
+    assert db.list_kb_documents()[0]["source_path"] == str(ref_v2.resolve())

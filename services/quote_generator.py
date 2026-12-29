@@ -1794,6 +1794,7 @@ class QuoteGeneratorService:
 
         results: List[Dict[str, Any]] = []
         imported_products = 0
+        pricelist_replaced_this_batch = False
         template_path = ""
         inquiry_chunks: List[str] = []
         indexed_refs = 0
@@ -1812,6 +1813,10 @@ class QuoteGeneratorService:
             action_note = ""
 
             if role == "pricelist":
+                # Backup existing products so if the new file fails to parse (0 rows), we never lose the old catalog
+                prev_products = self.db.list_products(include_inactive=True) if not pricelist_replaced_this_batch else None
+                if not pricelist_replaced_this_batch:
+                    self.db.clear_products()
                 cnt = 0
                 try:
                     ext = p.suffix.lower()
@@ -1824,15 +1829,22 @@ class QuoteGeneratorService:
                 except Exception:
                     cnt = 0
                 if cnt > 0:
+                    pricelist_replaced_this_batch = True
                     imported_products += cnt
-                    action_note = f"已匯入 {cnt} 項至價目表"
-                elif kb_service is not None:
-                    role = "reference"
-                    kb_service.index_files([(p, "public")])
-                    indexed_refs += 1
-                    action_note = "未檢出標準價目欄，已自動存入企業知識庫供參考"
+                    action_note = f"已覆蓋舊價目表，匯入最新 {cnt} 項"
                 else:
-                    action_note = "未檢出標準價目欄"
+                    if prev_products:
+                        self.db.upsert_products(prev_products)
+                    if kb_service is not None:
+                        role = "reference"
+                        for old_doc in self.db.list_kb_documents():
+                            if str(old_doc.get("filename") or "").lower() == p.name.lower():
+                                self.db.delete_kb_document(int(old_doc["doc_id"]))
+                        kb_service.index_files([(p, "public")])
+                        indexed_refs += 1
+                        action_note = "未檢出標準價目欄，已自動存入企業知識庫供參考"
+                    else:
+                        action_note = "未檢出標準價目欄（已保留原價目表）"
 
             elif role == "template":
                 self.config.quote_template_path = str(p.resolve())
@@ -1841,21 +1853,25 @@ class QuoteGeneratorService:
                 except Exception:
                     pass
                 template_path = str(p.resolve())
-                action_note = "已設為公司報價單範本"
+                action_note = "已覆蓋設為最新公司報價單範本"
 
             elif role == "inquiry":
                 if text.strip():
                     inquiry_chunks.append(text.strip()[:2500])
-                    action_note = "已提取客戶詢價內容，準備自動試算"
+                    action_note = "已覆蓋帶入最新客戶詢價，準備自動試算"
                 else:
                     action_note = "無法提取文字內容"
 
             else:
                 if kb_service is not None:
                     try:
+                        # Overwrite any existing KB document with the same filename (even from another folder)
+                        for old_doc in self.db.list_kb_documents():
+                            if str(old_doc.get("filename") or "").lower() == p.name.lower():
+                                self.db.delete_kb_document(int(old_doc["doc_id"]))
                         kb_service.index_files([(p, "public")])
                         indexed_refs += 1
-                        action_note = "已自動歸入企業知識庫（產出方案書可直接引用）"
+                        action_note = "已覆蓋／更新至企業知識庫（產出方案書可直接引用）"
                     except Exception:
                         action_note = "已識別為參考資料"
                 else:
