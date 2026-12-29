@@ -980,6 +980,11 @@ class MainWindow(QMainWindow):
                 "點擊「Yes」將自動於背景下載並無縫覆蓋更新（自動保留您的 .env 設定與 data/ 資料），"
                 "完成後自動重新啟動程式。"
             )
+        elif is_frozen and sys.platform == "win32" and not release.has_zip_package:
+            detail_lines.append(
+                "新版 Windows 更新包可能仍在雲端打包上傳中（約 2～3 分鐘），"
+                "建議稍後重試「檢查更新」即可一鍵自動更新；或點擊「Yes」前往 GitHub 頁面查看。"
+            )
         else:
             detail_lines.append(
                 "點擊「Yes」將開啟 GitHub 發佈頁面下載最新版安裝包。"

@@ -21,6 +21,8 @@ env:
 jobs:
   build-windows:
     runs-on: windows-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -67,13 +69,12 @@ jobs:
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           Write-Host "Release tag: $tag"
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Upload Windows ZIP artifact
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: "AIWORK ${{ steps.meta.outputs.tag }}"
-          generate_release_notes: true
-          files: dist/AIWORK-Windows-*.zip
+          name: windows-dist
+          path: dist/AIWORK-Windows-*.zip
+          if-no-files-found: error
 
   build-android:
     runs-on: ubuntu-latest
@@ -114,10 +115,32 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "../dist/AIWORK-Mobile-${{ steps.meta.outputs.tag }}.apk"
           ls -lh "../dist/AIWORK-Mobile-${{ steps.meta.outputs.tag }}.apk"
 
-      - name: Attach Android APK to GitHub Release
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-dist
+          path: dist/AIWORK-Mobile-*.apk
+          if-no-files-found: error
+
+  publish-release:
+    needs: [build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows & Android artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify release assets
+        run: ls -lh release-assets
+
+      - name: Publish atomic GitHub Release (Windows ZIP + Android APK)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: "AIWORK ${{ steps.meta.outputs.tag }}"
+          tag_name: ${{ needs.build-windows.outputs.tag }}
+          name: "AIWORK ${{ needs.build-windows.outputs.tag }}"
           generate_release_notes: true
-          files: dist/AIWORK-Mobile-*.apk
+          files: |
+            release-assets/AIWORK-Windows-*.zip
+            release-assets/AIWORK-Mobile-*.apk
