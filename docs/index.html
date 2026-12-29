@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="assets/brand_icon.png" type="image/png">
-<title>三三德久 中小企 AI 工作台 — 完整圖文使用教學（v1.0.22）</title>
+<title>三三德久 中小企 AI 工作台 — 完整圖文使用教學（v1.0.23）</title>
 <style>
   :root {
     --navy:#1A2E1A; --blue:#5D9600; --teal:#15803D; --red:#E11D48; --amber:#D97706;
@@ -132,7 +132,7 @@
   <div class="brand">
     <img src="assets/brand_icon.png" alt="三三德久 TRIO TECH.AI" style="height:28px;vertical-align:middle;margin-right:8px;">
     <h1 style="display:inline;vertical-align:middle;">三三德久 TRIO TECH.AI</h1>
-    <div class="ver">中小企 AI 工作台 · v1.0.22</div>
+    <div class="ver">中小企 AI 工作台 · v1.0.23</div>
   </div>
   <div class="search-wrap">
     <input type="text" id="docSearch" placeholder="搜尋功能（如：報價、.doc、藍卡、QR Code）…" oninput="filterSections()">
@@ -191,17 +191,17 @@
     <section class="doc-sec" id="quickstart">
       <span class="sec-badge">第 1 章 · 新手必看</span>
       <h2>快速上手：先設定公司 API Key，3 分鐘開工</h2>
-      <p class="lead">免安裝 Python、免輸入指令！解壓 <code>AIWORK-Windows-v1.0.22.zip</code> 後雙擊 <code>AIWORK.exe</code>，點右上角「<strong>快速設定</strong>」30 秒即可開工。</p>
+      <p class="lead">免安裝 Python、免輸入指令！解壓 <code>AIWORK-Windows-v1.0.23.zip</code> 後雙擊 <code>AIWORK.exe</code>，點右上角「<strong>快速設定</strong>」30 秒即可開工。</p>
       <div class="tip">
         🔑 <strong>最推薦：用「30 秒快速設定精靈」一次搞定</strong><br>
-        1. 點右上角綠色「<strong>快速設定</strong>」（或首頁「<strong>30 秒新手設定</strong>」）。<br>
+        1. 點右上角綠色「<strong>快速設定</strong>」（旁有「<strong>購買 Token</strong>」按鈕直連 <a href="https://router.gpufree.cn/" target="_blank">router.gpufree.cn</a>）。<br>
         2. <strong>步驟 1</strong>：點大卡片選擇貴司類型（清潔／工程／物業／商務），自動隱藏多餘模組。<br>
         3. <strong>步驟 2</strong>：服務網址已預填公司預設 <code>https://router.gpufree.cn/v1</code>，直接貼上 API Key → 點「<strong>儲存並開始使用 →</strong>」（自動加密保存，之後免重填）。
       </div>
       <h3>實操動圖 1：30 秒新手快速設定精靈（選公司模版＋貼 API Key）</h3>
       <img class="shot" src="assets/gif_15_quick_setup.gif" alt="實操動圖：30 秒新手快速設定精靈選擇公司模版並填入 API Key">
-      <h3>實操動圖 2：全站 AI 習慣自學習管家（越用越聰明，全模組自動套用）</h3>
-      <p>系統會自動從您的操作中學習習慣（常用物資單位、歸檔資料夾、客戶幣別等），也可點一鍵試用膠囊或直接輸入「<code>記住：以後報價摘要一律用三點條列</code>」永久教 AI，並可點「<strong>管理已學習慣</strong>」隨時檢視或刪除：</p>
+      <h3>實操動圖 2：全站 AI 習慣自學習管家 ＋ 本機資料夾超連結直達</h3>
+      <p>系統自動從您的操作中學習習慣（全模組自動套用），也可直接輸入「<code>記住：...</code>」永久教 AI；問任何文件或資料夾在哪裡時，AI 會直接提供<strong>可點擊超連結</strong>，點一下直達檔案總管！</p>
       <img class="shot" src="assets/gif_08_ai_memory.gif" alt="實操動圖：首頁全站 AI 數據自我學習管家與教 AI 習慣">
       <ol class="big-steps">
         <li><strong>① 填入公司 API Key（右上角「系統設定」）</strong>：服務網址填 <code>https://router.gpufree.cn/v1</code> 並貼上 API Key 存檔，即可啟用全部 AI 功能。</li>
@@ -252,14 +252,14 @@
     <!-- 3. Quote Generator -->
     <section class="doc-sec" id="quote">
       <span class="sec-badge">第 3 章 · 核心省力</span>
-      <h2>自動報價方案：原版 Word（含舊版 .doc）自動套版</h2>
-      <p class="lead">AI 負責看懂客戶白話詢價，Python 程式 100% 確定性算錢（絕不讓 AI 算數學），直接套回貴司原版報價單！</p>
-      <img class="shot" src="assets/gif_01_quote.gif" alt="實操動圖：自動報價方案輸入詢價並點擊解析需求計算報價">
+      <h2>自動報價方案：萬能手頭資料投放 ＋ 原版 Word（含舊版 .doc）自動套版</h2>
+      <p class="lead">免煩瑣設定！直接把舊報價單範本、價目表、客戶詢價或手冊拖進上方綠色虛線框，AI 自動辨識分類並<strong>乾淨覆蓋舊檔</strong>，Python 程式 100% 確定性精算套版！</p>
+      <img class="shot" src="assets/gif_01_quote.gif" alt="實操動圖：報價萬能手頭資料投放區自動辨識價目表、範本與客戶詢價並精算">
       <ol class="big-steps">
-        <li><strong>① 貼上客戶詢價</strong>：把客戶在 WhatsApp / 微信發來的文字直接貼入左側大框（例如「要 3 台空氣監測器打 9 折、2 台控制器」）。</li>
-        <li><strong>② 按藍色按鈕「解析需求並計算報價」</strong>：中間表格自動列出匹配品項、單價、折扣與含稅小計；若價目表找不到該品項，會以<strong>紅底標示</strong>提醒人工處理。</li>
+        <li><strong>① 一鍵投入任意手頭資料</strong>：把公司舊報價單、價目表、客戶詢價檔直接拖入綠色虛線框（或點「一鍵投入手頭資料…」），AI 自動分流套用並覆蓋舊版。</li>
+        <li><strong>② 核對明細與折扣</strong>：中間表格自動列出匹配品項、單價、折扣與含稅小計；若價目表找不到該品項，會以<strong>紅底標示</strong>提醒人工處理。</li>
         <li><strong>③ 按「依範本匯出報價單」</strong>：1 秒產出保留貴司 Logo、條款與回簽欄的 Word 報價單草稿。</li>
-        <li><strong>④ 按「⋯ 更多」</strong>：可匯入價目表、選擇公司參考範本、下載空白 CSV 價目表、查看歷史報價，或一鍵產出「客戶 AI 方案建議書」。</li>
+        <li><strong>④ 按「⋯ 更多」</strong>：亦可手動管理價目表、查看歷史報價，或一鍵產出「客戶 AI 方案建議書」。</li>
       </ol>
       <h3>細項功能全解析</h3>
       <div class="feat-grid">
@@ -276,7 +276,7 @@
     <section class="doc-sec" id="tender">
       <span class="sec-badge">第 4 章 · 每日商機</span>
       <h2>澳門政府標書與新聞雷達（支援每日定時自動跑）</h2>
-      <p class="lead">每天自動巡查澳門 5 大官方招標與新聞網站，過濾無關雜訊，產出 1 頁主管簡報。</p>
+      <p class="lead">每天自動巡查澳門 5 大官方招標與新聞網站，<strong>搜尋時自動多執行緒核實網址並剔除 404／報錯頁</strong>，產出 1 頁主管簡報。</p>
       <img class="shot" src="assets/gif_11_tender.gif" alt="實操動圖：澳門政府標書雷達輸入關鍵詞並檢視摘要">
       <ol class="big-steps">
         <li><strong>① 輸入業務關鍵詞</strong>：用逗號分隔貴司專長（例如 <code>空調, 機電, 環保節能, 污水監測</code>）。</li>
@@ -327,7 +327,7 @@
           <p>紅底＝已過期、黃底＝即將到期，現場人員隨時掌握 60 天內需續期的安全證照。</p>
         </div>
       </div>
-      <div class="tip">📱 <strong>安裝成獨立手機 App：</strong>Android 手機可直接至 <a href="https://github.com/Gintokiollos/AIWORK/releases" target="_blank">GitHub Releases</a> 下載安裝專屬 <code>AIWORK-Mobile-v1.0.22.apk</code>（支援鏡頭掃碼與多張拍照上傳）；iPhone 用 Safari 點「分享 → 加入主畫面」即可在桌面產生獨立 App 圖示！</div>
+      <div class="tip">📱 <strong>安裝成獨立手機 App：</strong>Android 手機可直接至 <a href="https://github.com/Gintokiollos/AIWORK/releases" target="_blank">GitHub Releases</a> 下載安裝專屬 <code>AIWORK-Mobile-v1.0.23.apk</code>（支援鏡頭掃碼與多張拍照上傳）；iPhone 用 Safari 點「分享 → 加入主畫面」即可在桌面產生獨立 App 圖示！</div>
     </section>
 
     <!-- 5B. Field Dispatch (STEP 2 -> STEP 3 -> STEP 4) -->

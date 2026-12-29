@@ -887,7 +887,7 @@ class QuoteGeneratorView(BaseModuleView):
         if not isinstance(res, dict):
             return
         if res.get("imported_products", 0) > 0:
-            self._refresh_catalog_combo()
+            self.refresh_catalog()
         if res.get("template_path"):
             self.template_path_edit.setText(str(res["template_path"]))
         summary = str(res.get("summary") or "處理完成")
