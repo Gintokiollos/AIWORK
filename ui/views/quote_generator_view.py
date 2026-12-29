@@ -6,8 +6,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -49,6 +49,56 @@ from ui.widgets.common import (
 )
 
 
+class _SmartQuoteDropZone(QFrame):
+    """Single drag-and-drop zone accepting ANY user file (quote template, pricelist, inquiry, or manual)."""
+
+    files_dropped = Signal(list)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setAcceptDrops(True)
+        self.setObjectName("SmartDropZone")
+        self.setStyleSheet(
+            "QFrame#SmartDropZone { background: #F4FAE9; border: 1.5px dashed #65A30D; border-radius: 10px; }"
+            "QFrame#SmartDropZone:hover { background: #ECF7D8; border-color: #4D7C0F; }"
+        )
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(14, 8, 14, 8)
+        lay.setSpacing(10)
+
+        self.lbl_text = QLabel(
+            "直接把任何手頭資料拖進這裡（舊報價單範本、價目表、客戶詢價或產品手冊皆可），AI 自動辨識並套用！"
+        )
+        self.lbl_text.setWordWrap(True)
+        self.lbl_text.setStyleSheet("color: #3F6212; font-weight: 600; font-size: 9.5pt;")
+        lay.addWidget(self.lbl_text, 1)
+
+        self.btn_pick = QPushButton("一鍵投入手頭資料…")
+        self.btn_pick.setProperty("teal", True)
+        self.btn_pick.clicked.connect(self._on_pick)
+        lay.addWidget(self.btn_pick, 0)
+
+    def _on_pick(self) -> None:
+        files, _ = QFileDialog.getOpenFileNames(
+            self,
+            "選擇任意手頭資料（報價單範本 / 價目表 / 客戶詢價 / 產品手冊，可多選）",
+            "",
+            "常見文件 (*.docx *.doc *.xlsx *.csv *.pdf *.txt *.md);;所有檔案 (*.*)",
+        )
+        if files:
+            self.files_dropped.emit(files)
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+        if paths:
+            self.files_dropped.emit(paths)
+            event.acceptProposedAction()
+
+
 class QuoteGeneratorView(BaseModuleView):
     """Master-Detail desktop workspace for quote requirement parsing, manual item edits, and deterministic pricing."""
 
@@ -71,9 +121,14 @@ class QuoteGeneratorView(BaseModuleView):
 
         root.addWidget(
             create_step_guide(
-                "1. 貼上客戶詢價並按「解析需求並計算報價」  →  2. 核對明細與折扣  →  3. 依範本匯出報價單（範本與價目表見「⋯ 更多」）"
+                "最簡單玩法：直接把手頭資料（舊報價單、價目表、客戶詢價）拖進下方綠色框，AI 自動辨識分類並完成設定 → 核對明細 → 一鍵匯出報價單！"
             )
         )
+
+        # ---- 1-Stop Smart Material Drop Zone ----
+        self.smart_drop_zone = _SmartQuoteDropZone()
+        self.smart_drop_zone.files_dropped.connect(self._on_smart_files_dropped)
+        root.addWidget(self.smart_drop_zone)
 
         # Compact single-row customer & action bar
         top = FlowLayout(h_spacing=8, v_spacing=6)
@@ -812,6 +867,41 @@ class QuoteGeneratorView(BaseModuleView):
             on_success=self._on_proposal_done,
             on_error=lambda err: show_friendly_error(self, "產出方案建議書失敗", err),
         )
+
+    def _on_smart_files_dropped(self, paths: list[str]) -> None:
+        if not paths:
+            return
+        self.smart_drop_zone.btn_pick.setEnabled(False)
+        self.smart_drop_zone.lbl_text.setText(f"AI 正在自動辨識 {len(paths)} 份手頭資料類型並套用中…")
+        self.run_in_background(
+            self.service.classify_and_ingest_files,
+            paths,
+            kb_service=self.kb_service,
+            pass_callbacks=False,
+            on_success=self._on_smart_ingest_done,
+            on_error=self._on_smart_ingest_err,
+        )
+
+    def _on_smart_ingest_done(self, res: object) -> None:
+        self.smart_drop_zone.btn_pick.setEnabled(True)
+        if not isinstance(res, dict):
+            return
+        if res.get("imported_products", 0) > 0:
+            self._refresh_catalog_combo()
+        if res.get("template_path"):
+            self.template_path_edit.setText(str(res["template_path"]))
+        summary = str(res.get("summary") or "處理完成")
+        self.smart_drop_zone.lbl_text.setText(f"已自動識別並套用：{summary}")
+        self.status_message.emit(f"智慧資料識別完成：{summary}")
+        inq = str(res.get("inquiry_text") or "").strip()
+        if inq:
+            self.req_text.setPlainText(inq)
+            self.on_run_action()
+
+    def _on_smart_ingest_err(self, msg: str) -> None:
+        self.smart_drop_zone.btn_pick.setEnabled(True)
+        self.smart_drop_zone.lbl_text.setText("識別失敗，請再試一次或從「⋯ 更多」手動選擇。")
+        show_friendly_error(self, "自動識別手頭資料失敗", msg)
 
     def _on_proposal_done(self, paths: tuple[Path, Path]) -> None:
         docx_p, html_p = paths

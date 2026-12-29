@@ -1712,3 +1712,176 @@ class QuoteGeneratorService:
             output_path=str(docx_path.resolve()),
         )
         return docx_path, html_path
+
+    # =========================================================================
+    # Smart 1-Drop Material Classifier & Auto-Router
+    # =========================================================================
+    @staticmethod
+    def _classify_material_deterministic(path: Path, text: str) -> tuple[str, str]:
+        """Classify a dropped file into 'template' | 'pricelist' | 'inquiry' | 'reference'."""
+        ext = path.suffix.lower()
+        name_low = path.name.lower()
+        body_low = (text or "").lower()
+
+        is_tpl_ext = ext in (".docx", ".doc", ".xlsx")
+        tpl_name_hit = any(k in name_low for k in ("範本", "范本", "模板", "template", "報價單", "报价单", "quotation"))
+        tpl_body_hit = sum(
+            1 for k in ("報價單", "报价单", "quotation", "有效期限", "條款", "条款", "簽名", "签名", "回簽", "客戶確認", "總計", "subtotal", "grand total")
+            if k in body_low
+        )
+        pl_name_hit = any(k in name_low for k in ("價目", "价目", "價格表", "价格表", "產品清單", "产品清单", "price", "catalog", "sku"))
+        inq_name_hit = any(k in name_low for k in ("詢價", "询价", "需求", "inquiry", "rfq", "請報價", "请报价"))
+
+        if pl_name_hit and ext in (".csv", ".xlsx", ".docx", ".doc"):
+            return "pricelist", "檔名含價目表／產品清單關鍵字"
+        if inq_name_hit:
+            return "inquiry", "檔名含客戶詢價／需求關鍵字"
+        if is_tpl_ext and (tpl_name_hit or tpl_body_hit >= 2):
+            return "template", "辨識為公司既有報價單範本（含報價結構與條款）"
+
+        pl_body_hits = sum(
+            1 for k in ("sku", "單價", "单价", "unit_price", "市場價", "市场价", "成本價", "成本价", "品名", "單位", "单位")
+            if k in body_low
+        )
+        if ext == ".csv" and pl_body_hits >= 1:
+            return "pricelist", "CSV 表格含品名／單價欄位"
+        if ext in (".xlsx", ".docx", ".doc") and pl_body_hits >= 2 and tpl_body_hit < 2:
+            return "pricelist", "表格含多項品名與單價資訊"
+
+        inq_body_hits = sum(
+            1 for k in ("需要", "請問", "请问", "詢價", "询价", "報價給我", "报价给我", "打折", "折扣", "需求", "想要")
+            if k in body_low
+        )
+        has_qty = bool(re.search(r"\d+\s*(?:台|臺|個|个|套|組|组|批|支|瓶|箱|份|次)", text or ""))
+        if inq_body_hits >= 1 or (ext in (".txt", ".md") and has_qty):
+            return "inquiry", "內容為客戶白話詢價或採購數量需求"
+
+        return "reference", "歸類為產品規格／合約／參考資料（自動匯入企業知識庫）"
+
+    def _classify_material_role(self, path: Path, text: str) -> tuple[str, str]:
+        """Classify a dropped file using Live LLM with deterministic fallback."""
+        det_role, det_reason = self._classify_material_deterministic(path, text)
+        if not self.llm.is_live:
+            return det_role, det_reason
+        sys_p = (
+            "你是報價工作台的資料分類助手。請判斷使用者投入的檔案屬於以下哪一類（四選一）：\n"
+            "- 'template'：公司報價單範本／舊報價單（Word/Excel，用來套版）\n"
+            "- 'pricelist'：公司價目表／產品價格清單（含品名與單價）\n"
+            "- 'inquiry'：客戶詢價單／採購需求文字\n"
+            "- 'reference'：其他參考資料（產品手冊、規格書、合約條款等）\n"
+            '只輸出 JSON：{"role": "template|pricelist|inquiry|reference", "reason": "15字內繁中理由"}'
+        )
+        usr_p = f"檔名：{path.name}\n副檔名：{path.suffix}\n前段內容：\n{(text or '')[:1500]}"
+        try:
+            data = self.llm.complete_json(sys_p, usr_p, max_retries=1)
+            role = str(data.get("role") or "").strip().lower()
+            reason = str(data.get("reason") or det_reason).strip()[:40]
+            if role in ("template", "pricelist", "inquiry", "reference"):
+                if role == "template" and path.suffix.lower() not in (".docx", ".doc", ".xlsx"):
+                    role = "inquiry" if det_role == "inquiry" else "reference"
+                return role, reason
+        except Exception:
+            pass
+        return det_role, det_reason
+
+    def classify_and_ingest_files(
+        self,
+        file_paths: List[Path | str],
+        kb_service: Any = None,
+    ) -> Dict[str, Any]:
+        """Auto-identify any dropped files (quote template, pricelist, inquiry, or reference) and route them."""
+        from core.file_parsers import parse_document
+
+        results: List[Dict[str, Any]] = []
+        imported_products = 0
+        template_path = ""
+        inquiry_chunks: List[str] = []
+        indexed_refs = 0
+
+        for raw_p in file_paths:
+            p = Path(raw_p)
+            if not p.exists() or not p.is_file():
+                continue
+            try:
+                parsed = parse_document(p)
+                text = parsed.text or ""
+            except Exception:
+                text = ""
+
+            role, reason = self._classify_material_role(p, text)
+            action_note = ""
+
+            if role == "pricelist":
+                cnt = 0
+                try:
+                    ext = p.suffix.lower()
+                    if ext == ".csv":
+                        cnt = self.import_products_csv(p)
+                    elif ext == ".xlsx":
+                        cnt = self.import_products_excel(p)
+                    elif ext in (".docx", ".doc"):
+                        cnt = self.import_products_docx(p)
+                except Exception:
+                    cnt = 0
+                if cnt > 0:
+                    imported_products += cnt
+                    action_note = f"已匯入 {cnt} 項至價目表"
+                elif kb_service is not None:
+                    role = "reference"
+                    kb_service.index_files([(p, "public")])
+                    indexed_refs += 1
+                    action_note = "未檢出標準價目欄，已自動存入企業知識庫供參考"
+                else:
+                    action_note = "未檢出標準價目欄"
+
+            elif role == "template":
+                self.config.quote_template_path = str(p.resolve())
+                try:
+                    self.config.save_to_env()
+                except Exception:
+                    pass
+                template_path = str(p.resolve())
+                action_note = "已設為公司報價單範本"
+
+            elif role == "inquiry":
+                if text.strip():
+                    inquiry_chunks.append(text.strip()[:2500])
+                    action_note = "已提取客戶詢價內容，準備自動試算"
+                else:
+                    action_note = "無法提取文字內容"
+
+            else:
+                if kb_service is not None:
+                    try:
+                        kb_service.index_files([(p, "public")])
+                        indexed_refs += 1
+                        action_note = "已自動歸入企業知識庫（產出方案書可直接引用）"
+                    except Exception:
+                        action_note = "已識別為參考資料"
+                else:
+                    action_note = "已識別為參考資料"
+
+            role_zh = {
+                "pricelist": "價目表",
+                "template": "報價單範本",
+                "inquiry": "客戶詢價",
+                "reference": "參考資料",
+            }.get(role, "資料")
+            results.append({
+                "filename": p.name,
+                "path": str(p.resolve()),
+                "role": role,
+                "role_zh": role_zh,
+                "reason": reason,
+                "action": action_note,
+            })
+
+        summary_parts = [f"{r['role_zh']}《{r['filename']}》→ {r['action']}" for r in results]
+        return {
+            "items": results,
+            "imported_products": imported_products,
+            "template_path": template_path,
+            "inquiry_text": "\n\n".join(inquiry_chunks),
+            "indexed_refs": indexed_refs,
+            "summary": "｜".join(summary_parts) if summary_parts else "未找到可處理的支援檔案。",
+        }
