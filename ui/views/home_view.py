@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -225,6 +225,7 @@ class HomeView(BaseModuleView):
         m_lay.addLayout(ask_row)
 
         self.lbl_mem_answer = QLabel("")
+        self.lbl_mem_answer.setTextFormat(Qt.TextFormat.MarkdownText)
         self.lbl_mem_answer.setWordWrap(True)
         self.lbl_mem_answer.setStyleSheet(
             "background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 8px 10px; color: #1E293B;"

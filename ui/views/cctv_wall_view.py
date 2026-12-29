@@ -274,7 +274,10 @@ class _CameraTile(QFrame):
 
         self.lbl_video = QLabel("正在連線畫面…")
         self.lbl_video.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_video.setMinimumSize(120, 80)
         self.lbl_video.setStyleSheet("color: #94A3B8; font-size: 9pt; background: #060B16; border: none;")
+        from PySide6.QtWidgets import QSizePolicy
+        self.lbl_video.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         lay.addWidget(self.lbl_video, 1)
 
     def update_frame(self, img: QImage) -> None:
@@ -616,6 +619,11 @@ class CCTVWallView(BaseModuleView):
         max_cells = rows * cols
         shown = self._cameras[:max_cells]
         is_offscreen = os.environ.get("QT_QPA_PLATFORM", "").lower() == "offscreen"
+
+        for r_i in range(rows):
+            self.wall_grid.setRowStretch(r_i, 1)
+        for c_i in range(cols):
+            self.wall_grid.setColumnStretch(c_i, 1)
 
         for idx, cam in enumerate(shown):
             r = idx // cols
