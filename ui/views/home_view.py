@@ -218,13 +218,13 @@ class HomeView(BaseModuleView):
         self.btn_manage_habits = QPushButton("管理已學習慣 (0)")
         self.btn_manage_habits.setProperty("ghost", True)
         self.btn_manage_habits.clicked.connect(self._on_manage_habits)
-        btn_relearn = QPushButton("深度反思學習")
-        btn_relearn.setProperty("ghost", True)
-        btn_relearn.clicked.connect(self._on_relearn_memory)
+        self.btn_relearn = QPushButton("深度反思學習")
+        self.btn_relearn.setProperty("ghost", True)
+        self.btn_relearn.clicked.connect(self._on_relearn_memory)
         m_hdr.addWidget(m_title)
         m_hdr.addStretch()
         m_hdr.addWidget(self.btn_manage_habits)
-        m_hdr.addWidget(btn_relearn)
+        m_hdr.addWidget(self.btn_relearn)
         m_lay.addLayout(m_hdr)
         m_lay.addWidget(self.lbl_mem_status)
 
@@ -458,15 +458,36 @@ class HomeView(BaseModuleView):
     def _on_relearn_memory(self) -> None:
         if self.memory_service is None:
             return
-        self.status_message.emit("正在深度反思全站數據與工作習慣…")
-        snap = self.memory_service.learn_from_workspace(allow_llm_reflection=True)
-        self.on_refresh()
-        self.lbl_mem_answer.setText(
-            f"已完成全系統深度反思學習（{snap['learned_at']}，累積 {snap['counts'].get('habits', 0)} 條習慣）：\n"
-            + "\n".join(f"• {m['category']}：{m['summary']}" for m in snap["memories"])
+        self.btn_relearn.setEnabled(False)
+        self.btn_relearn.setText("反思學習中…")
+        self.status_message.emit("正在背景深度反思全站數據與工作習慣…")
+
+        def _done(snap: object) -> None:
+            self.btn_relearn.setEnabled(True)
+            self.btn_relearn.setText("深度反思學習")
+            if isinstance(snap, dict):
+                self.on_refresh()
+                self.lbl_mem_answer.setText(
+                    f"已完成全系統深度反思學習（{snap['learned_at']}，累積 {snap['counts'].get('habits', 0)} 條習慣）：\n"
+                    + "\n".join(f"• {m['category']}：{m['summary']}" for m in snap["memories"])
+                )
+                self.lbl_mem_answer.setVisible(True)
+                self.status_message.emit("系統已完成全站數據與使用者習慣自我學習。")
+
+        def _err(msg: str) -> None:
+            self.btn_relearn.setEnabled(True)
+            self.btn_relearn.setText("深度反思學習")
+            self.lbl_mem_answer.setText(f"深度反思失敗：{msg}")
+            self.lbl_mem_answer.setVisible(True)
+
+        self.run_in_background(
+            self.memory_service.learn_from_workspace,
+            allow_llm_reflection=True,
+            distill_habits=True,
+            pass_callbacks=False,
+            on_success=_done,
+            on_error=_err,
         )
-        self.lbl_mem_answer.setVisible(True)
-        self.status_message.emit("系統已完成全站數據與使用者習慣自我學習。")
 
     def _on_ask_workspace(self) -> None:
         if self.memory_service is None:

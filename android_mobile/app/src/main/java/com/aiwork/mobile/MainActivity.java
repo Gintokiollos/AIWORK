@@ -105,8 +105,11 @@ public class MainActivity extends Activity {
             @Override
             public void onPermissionRequest(final PermissionRequest request) {
                 runOnUiThread(() -> {
-                    String origin = request.getOrigin() != null ? request.getOrigin().toString() : "";
-                    if (!origin.startsWith("https://gintokiollos.github.io")) {
+                    Uri originUri = request.getOrigin();
+                    boolean trustedOrigin = originUri != null
+                            && "https".equalsIgnoreCase(originUri.getScheme())
+                            && "gintokiollos.github.io".equalsIgnoreCase(originUri.getHost());
+                    if (!trustedOrigin) {
                         request.deny();
                         return;
                     }

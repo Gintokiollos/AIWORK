@@ -163,8 +163,12 @@ class WorkspaceMemoryService:
     # ------------------------------------------------------------------
     # Cross-Module Workspace Snapshot & Q&A
     # ------------------------------------------------------------------
-    def learn_from_workspace(self, allow_llm_reflection: bool = False) -> Dict[str, Any]:
-        """Scan all modules' data, synthesize structured insights + habits, and persist to SQLite."""
+    def learn_from_workspace(
+        self,
+        allow_llm_reflection: bool = False,
+        distill_habits: bool = False,
+    ) -> Dict[str, Any]:
+        """Scan all modules' data, synthesize structured insights (and optionally distill habits), and persist."""
         products = self.db.list_products()
         quotes = self.db.list_quotes(50)
         dispatches = self.db.list_field_dispatches(100)
@@ -213,7 +217,8 @@ class WorkspaceMemoryService:
         infra_summary = f"監控鏡頭 {len(cams)} 支｜知識庫文件 {len(kb_docs)} 份｜近期作業紀錄 {len(logs)} 筆"
         self.db.upsert_workspace_memory("workspace_assets", "資產與知識", infra_summary)
 
-        self.distill_habits_from_workspace(allow_llm_reflection=allow_llm_reflection)
+        if distill_habits or allow_llm_reflection:
+            self.distill_habits_from_workspace(allow_llm_reflection=allow_llm_reflection)
         habits = self.db.list_user_habits(limit=50)
 
         return {

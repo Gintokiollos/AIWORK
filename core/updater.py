@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -164,6 +165,12 @@ def check_for_update(
             raw = resp.read(2 * 1024 * 1024).decode("utf-8", errors="replace")
         data = json.loads(raw) if raw.strip() else {}
     except urllib.error.HTTPError as exc:
+        if exc.code == 403 and not clean_token:
+            return (
+                False,
+                "GitHub 公開 API 連線次數暫時達上限（辦公室共用 IP 常見），請稍後再試或直接開啟 GitHub Releases 下載。",
+                None,
+            )
         if exc.code in (401, 403):
             return (
                 False,
@@ -241,39 +248,68 @@ def download_update_package(
     if clean_token:
         headers["Authorization"] = f"Bearer {clean_token}"
 
-    req = urllib.request.Request(target_url, headers=headers, method="GET")
     opener = urllib.request.build_opener(_StripAuthOnCrossHostRedirect())
     total_expected = max(0, int(release.asset_size or 0))
-    downloaded = 0
-    try:
-        with opener.open(req, timeout=timeout) as resp:
-            cl = resp.headers.get("Content-Length")
-            if cl and cl.isdigit():
-                total_expected = int(cl)
-            with open(out_path, "wb") as fh:
-                while True:
-                    if is_cancelled and is_cancelled():
-                        raise InterruptedError("使用者已取消下載更新。")
-                    chunk = resp.read(65536)
-                    if not chunk:
-                        break
-                    downloaded += len(chunk)
-                    if downloaded > _MAX_UPDATE_PACKAGE_BYTES:
-                        raise ValueError("更新檔案超過安全大小上限（1 GB）。")
-                    fh.write(chunk)
-                    if progress_cb:
-                        if total_expected > 0:
-                            pct = min(100, int(downloaded * 100 / total_expected))
-                            progress_cb(
-                                pct,
-                                100,
-                                f"正在下載更新 v{release.version}（{downloaded / (1024*1024):.1f} / {total_expected / (1024*1024):.1f} MB）…",
-                            )
-                        else:
-                            progress_cb(0, 0, f"正在下載更新 v{release.version}（{downloaded / (1024*1024):.1f} MB）…")
-    except Exception:
-        out_path.unlink(missing_ok=True)
-        raise
+    max_attempts = 3
+    last_exc: Optional[Exception] = None
+
+    for attempt in range(1, max_attempts + 1):
+        downloaded = out_path.stat().st_size if out_path.exists() else 0
+        req_headers = dict(headers)
+        if downloaded > 0:
+            req_headers["Range"] = f"bytes={downloaded}-"
+        req = urllib.request.Request(target_url, headers=req_headers, method="GET")
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                status = getattr(resp, "status", 200)
+                if downloaded > 0 and status == 206:
+                    mode = "ab"
+                    cl = resp.headers.get("Content-Length")
+                    if cl and cl.isdigit():
+                        total_expected = downloaded + int(cl)
+                else:
+                    downloaded = 0
+                    mode = "wb"
+                    cl = resp.headers.get("Content-Length")
+                    if cl and cl.isdigit():
+                        total_expected = int(cl)
+                with open(out_path, mode) as fh:
+                    while True:
+                        if is_cancelled and is_cancelled():
+                            raise InterruptedError("使用者已取消下載更新。")
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        downloaded += len(chunk)
+                        if downloaded > _MAX_UPDATE_PACKAGE_BYTES:
+                            raise ValueError("更新檔案超過安全大小上限（1 GB）。")
+                        fh.write(chunk)
+                        if progress_cb:
+                            if total_expected > 0:
+                                pct = min(100, int(downloaded * 100 / total_expected))
+                                progress_cb(
+                                    pct,
+                                    100,
+                                    f"正在下載更新 v{release.version}（{downloaded / (1024*1024):.1f} / {total_expected / (1024*1024):.1f} MB）…",
+                                )
+                            else:
+                                progress_cb(0, 0, f"正在下載更新 v{release.version}（{downloaded / (1024*1024):.1f} MB）…")
+            if total_expected > 0 and downloaded < total_expected:
+                raise IOError(f"下載提前中斷（僅收到 {downloaded} / {total_expected} 位元組）")
+            last_exc = None
+            break
+        except (InterruptedError, ValueError):
+            out_path.unlink(missing_ok=True)
+            raise
+        except Exception as exc:
+            last_exc = exc
+            if attempt < max_attempts:
+                if progress_cb:
+                    progress_cb(0, 0, f"網路暫時中斷，正在進行第 {attempt + 1}/{max_attempts} 次續傳重試…")
+                time.sleep(1.2 * attempt)
+                continue
+            out_path.unlink(missing_ok=True)
+            raise last_exc
 
     if not out_path.exists() or out_path.stat().st_size == 0:
         out_path.unlink(missing_ok=True)

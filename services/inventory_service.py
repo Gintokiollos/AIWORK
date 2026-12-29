@@ -365,20 +365,27 @@ class InventoryService:
             except Exception:
                 pass
 
+        attached_count = 0
+        photo_err = ""
         if photo_paths:
-            for idx_u, saved_it in enumerate(updated):
-                try:
-                    saved_with_p, _ = self.attach_photos(
-                        int(saved_it["item_id"]),
-                        list(photo_paths),
-                        note=f"隨對話入庫留痕：{text.strip()[:50]}",
-                    )
-                    updated[idx_u] = saved_with_p
-                except Exception:
-                    pass
+            valid_src = [p for p in photo_paths if Path(p).exists() and Path(p).is_file()]
+            if not valid_src:
+                photo_err = "（留痕照片檔案不存在或已移走，未成功歸檔）"
+            else:
+                for idx_u, saved_it in enumerate(updated):
+                    try:
+                        saved_with_p, _ = self.attach_photos(
+                            int(saved_it["item_id"]),
+                            list(valid_src),
+                            note=f"隨對話入庫留痕：{text.strip()[:50]}",
+                        )
+                        updated[idx_u] = saved_with_p
+                        attached_count = len(valid_src)
+                    except Exception as exc:
+                        photo_err = f"（留痕照片歸檔失敗：{exc}）"
 
         csv_p = self.sync_csv()
-        photo_note = f"（已永久留存 {len(photo_paths)} 張照片）" if photo_paths else ""
+        photo_note = f"（已永久留存 {attached_count} 張照片）" if attached_count > 0 else photo_err
         self.db.log_task("物資清點庫存", f"對話更新 {len(updated)} 項物資", "完成", "；".join(summary_parts) + photo_note, str(csv_p))
         return updated, csv_p, f"已自動處理 {len(updated)} 項並同步 CSV{photo_note}：" + "、".join(summary_parts)
 

@@ -9,6 +9,7 @@ Then synthesizes a concise, grounded AI answer with direct clickable sources.
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -117,18 +118,34 @@ class AISearchService:
         hits: List[SearchHit] = []
         scanned = 0
         seen: set[str] = set()
+        skip_dirs = {
+            ".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv",
+            "AppData", "Windows", "Program Files", "Program Files (x86)", "$Recycle.Bin",
+        }
         for root in folders:
-            if not root.exists():
+            if not root.exists() or scanned >= max_files:
                 continue
-            candidates = [root] if root.is_file() else list(root.rglob("*"))
-            for fp in candidates:
+            if root.is_file():
+                file_iter = [root]
+            else:
+                def _walk_files(base: Path):
+                    for dirpath, dirnames, filenames in os.walk(base):
+                        dirnames[:] = [
+                            d for d in dirnames
+                            if d not in skip_dirs and not d.startswith(".")
+                        ]
+                        for fn in filenames:
+                            yield Path(dirpath) / fn
+                file_iter = _walk_files(root)
+
+            for fp in file_iter:
                 if scanned >= max_files:
                     break
-                if not fp.is_file():
-                    continue
                 if fp.name.startswith("~$") or fp.name.startswith("."):
                     continue
                 if fp.suffix.lower() not in SUPPORTED_DOC_EXTENSIONS:
+                    continue
+                if not fp.is_file():
                     continue
                 rp = str(fp.resolve())
                 if rp in seen:

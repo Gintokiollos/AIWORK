@@ -738,10 +738,13 @@ class MainWindow(QMainWindow):
                 self.ai_search_service,
             ):
                 svc.llm = self.llm
-            self._apply_industry_profile(save_env=False)
+            self.apply_industry_profile()
+            self.embedding._client = None
+            for _, view in self.module_entries:
+                view.on_config_changed()
             if hasattr(self, "btn_tb_quick_setup"):
                 self.btn_tb_quick_setup.setVisible(not bool((self.config.llm_api_key or "").strip()))
-            self._refresh_mode_indicator()
+            self._refresh_mode_status()
             self.home_view.on_refresh()
             self._set_task_status("快速設定已完成！已套用貴司行業模版並加密保存設定。")
 
@@ -755,6 +758,8 @@ class MainWindow(QMainWindow):
             self.embedding._client = None
             self.report_view.online_check.setChecked(self.config.enable_web_search)
             self.apply_industry_profile()
+            if hasattr(self, "btn_tb_quick_setup"):
+                self.btn_tb_quick_setup.setVisible(not bool((self.config.llm_api_key or "").strip()))
             for _, view in self.module_entries:
                 view.on_config_changed()
             self._refresh_mode_status()
@@ -1012,6 +1017,12 @@ class MainWindow(QMainWindow):
     def _on_update_package_ready(self, paths: tuple[Path, Path]) -> None:
         staging_root, payload_dir = paths
         exe_name = Path(sys.executable).name if getattr(sys, "frozen", False) else APP_EXECUTABLE_NAME
+        # Prompt user BEFORE spawning the updater script so its exit-wait timer only starts after confirmation
+        QMessageBox.information(
+            self,
+            "更新準備就緒",
+            "新版程式已下載完成！點擊「確定」後系統將自動關閉並完成背景更新與重新啟動。",
+        )
         try:
             launch_hidden_windows_updater(
                 source_payload_dir=payload_dir,
@@ -1022,15 +1033,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             self._on_update_download_failed(f"啟動自動更新程序失敗：{exc}")
             return
-
-        QMessageBox.information(
-            self,
-            "更新準備就緒",
-            "新版程式已下載完成！點擊「確定」後系統將自動關閉並完成背景更新與重新啟動。",
-        )
-        app = QApplication.instance()
-        if app is not None:
-            app.quit()
+        self.quit_application()
 
     def _on_update_download_failed(self, err: str) -> None:
         rel = self._available_release
@@ -1038,11 +1041,19 @@ class MainWindow(QMainWindow):
         if rel:
             self.btn_tb_update.setText(f"發現新版本 v{rel.version}（更新）")
         self._set_task_status(f"下載更新失敗：{err}")
-        QMessageBox.warning(
-            self,
-            "下載更新失敗",
-            f"自動下載更新失敗：{err}\n\n您可稍後再試，或至 GitHub 發佈頁面手動下載最新版本。",
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("下載更新失敗")
+        box.setText(
+            f"自動下載更新失敗：{err}\n\n"
+            "若為網路不穩或公司防火牆限制，可點「開啟瀏覽器手動下載」直接從 GitHub 下載最新版本。"
         )
+        btn_open = box.addButton("開啟瀏覽器手動下載", QMessageBox.ButtonRole.ActionRole)
+        box.addButton("關閉", QMessageBox.ButtonRole.AcceptRole)
+        box.exec()
+        if box.clickedButton() is btn_open:
+            url = rel.html_url if (rel and rel.html_url) else f"https://github.com/{self.config.update_repo}/releases"
+            QDesktopServices.openUrl(QUrl(url))
 
     def _on_update_download_cancelled(self) -> None:
         rel = self._available_release
