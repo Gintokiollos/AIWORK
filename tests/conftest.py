@@ -47,3 +47,25 @@ def temp_db(tmp_path: Path) -> WorkbenchDB:
 @pytest.fixture
 def mock_llm(mock_config: AppConfig) -> LLMAdapter:
     return LLMAdapter(mock_config)
+
+
+@pytest.fixture(autouse=True)
+def cleanup_qt_top_level_widgets():
+    """Dispose any leaked Qt top-level windows after each test so QApplication.setStyleSheet never repolishes zombies."""
+    yield
+    try:
+        from PySide6.QtCore import QEvent
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        if app is not None:
+            for w in list(app.topLevelWidgets()):
+                try:
+                    w.close()
+                    w.deleteLater()
+                except Exception:
+                    pass
+            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            app.processEvents()
+    except Exception:
+        pass
