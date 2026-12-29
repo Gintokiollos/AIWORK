@@ -149,7 +149,11 @@ def test_updater_resumes_partial_download_and_handles_public_403(tmp_path: Path)
         srv.server_close()
 
 
-def test_config_load_handles_non_utf8_big5_and_corrupt_env_bytes(tmp_path: Path) -> None:
+def test_config_load_handles_non_utf8_big5_and_corrupt_env_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("COMPANY_NAME", raising=False)
+    monkeypatch.delenv("DEFAULT_CURRENCY", raising=False)
     env_p = tmp_path / ".env"
     # Simulate a user's .env saved in Big5 (CP950) on Traditional Chinese Windows
     env_p.write_bytes('COMPANY_NAME="三三德久有限公司"\nDEFAULT_CURRENCY=MOP\n'.encode("cp950"))
