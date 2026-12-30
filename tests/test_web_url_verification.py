@@ -69,3 +69,26 @@ def test_filter_live_items_drops_404_500_soft404_and_keeps_200_redirect_waf() ->
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_filter_live_items_blocks_google_sorry_and_gnews_wrappers_without_probing() -> None:
+    import base64
+    from core.web_search_adapter import _is_google_wrapper_or_sorry, _try_decode_gnews_url_offline
+
+    adapter = WebSearchAdapter(verify_urls=True)
+    items = [
+        WebSearchItem("Google封鎖頁", "Google", "2026-12-30", "", "https://www.google.com/sorry/index?continue=abc", "新聞動態"),
+        WebSearchItem("未解開GNews包裝", "GNews", "2026-12-30", "", "https://news.google.com/rss/articles/AU_yqL_opaque_token", "公開標書"),
+    ]
+    alive, dropped = adapter.filter_live_items(items)
+    assert alive == []
+    assert dropped == 2
+    assert _is_google_wrapper_or_sorry("https://news.google.com/rss/articles/xyz") is True
+    assert _is_google_wrapper_or_sorry("https://www.dsop.gov.mo/tender/1") is False
+
+    # Legacy CBMi base64 Google News token decodes offline to direct publisher URL (\x08\x13\x22 encodes as 'CBMi')
+    raw_token = b"\x08\x13\x22\x1ehttps://www.dsop.gov.mo/tender"
+    tok = base64.urlsafe_b64encode(raw_token).decode("ascii").rstrip("=")
+    assert tok.startswith("CBMi")
+    decoded = _try_decode_gnews_url_offline(f"https://news.google.com/rss/articles/{tok}")
+    assert decoded == "https://www.dsop.gov.mo/tender"

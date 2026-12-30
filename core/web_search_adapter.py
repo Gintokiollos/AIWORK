@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import email.utils
+import base64
 import html
 import json
 import re
@@ -230,6 +231,47 @@ def unwrap_bing_redirect_url(raw_url: str) -> str:
     return clean
 
 
+def _is_google_wrapper_or_sorry(url: str) -> bool:
+    """True for Google News wrapper URLs or Google Sorry/Consent anti-bot interstitials."""
+    try:
+        parsed = urllib.parse.urlsplit((url or "").strip())
+        host = (parsed.hostname or "").lower()
+        path = (parsed.path or "").lower()
+    except Exception:
+        return False
+    if host in ("news.google.com", "consent.google.com"):
+        return True
+    if (host == "google.com" or host.endswith(".google.com")) and (
+        "/sorry" in path or "/rss/articles" in path or path.startswith("/articles/")
+    ):
+        return True
+    return False
+
+
+def _try_decode_gnews_url_offline(url: str) -> str:
+    """Decode legacy base64 Google News article tokens offline (zero HTTP calls to Google)."""
+    try:
+        parsed = urllib.parse.urlsplit((url or "").strip())
+        if (parsed.hostname or "").lower() != "news.google.com":
+            return url
+        parts = [p for p in parsed.path.split("/") if p]
+        if not parts:
+            return ""
+        token = parts[-1]
+        if not token.startswith(("CBM", "CAIi")):
+            return ""
+        padded = token + "=" * (-len(token) % 4)
+        raw = base64.urlsafe_b64decode(padded.encode("ascii"))
+        m = re.search(rb"https?://[^\x00-\x20\"'<>\\\x7f-\xff]+", raw)
+        if m:
+            cand = m.group(0).decode("ascii", errors="ignore").strip()
+            if is_safe_http_url(cand) and not _is_google_wrapper_or_sorry(cand):
+                return cand
+    except Exception:
+        pass
+    return ""
+
+
 class WebSearchAdapter:
     """Fetches public external web search results with Bing/Google failover, 429 cooldown, and TTL cache."""
 
@@ -257,12 +299,15 @@ class WebSearchAdapter:
         self._last_gnews_ts: float = 0.0
 
     def verify_url_alive(self, url: str, timeout: float = 3.5) -> tuple[bool, str]:
-        """Verify a URL is reachable (filters 404/410/5xx, connection errors, and soft-404 titles).
+        """Verify a URL is reachable (filters 404/410/5xx, connection errors, soft-404, and Google Sorry/wrappers).
 
         Returns (is_alive, final_url). Treats 401/403/429 WAF responses as alive so valid gov/media sites still open in browser.
         """
         raw = str(url or "").strip()
         if not raw or not is_safe_http_url(raw):
+            return False, raw
+        # Never probe Google News wrappers or Google Sorry pages (avoids triggering Google anti-bot IP blocks)
+        if _is_google_wrapper_or_sorry(raw):
             return False, raw
         headers = {"User-Agent": _USER_AGENT, "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.7"}
 
@@ -304,7 +349,13 @@ class WebSearchAdapter:
 
         if code >= 400:
             return False, raw
-        if snippet and self._SOFT_404_RE.search(snippet):
+        if _is_google_wrapper_or_sorry(final_u):
+            return False, raw
+        if snippet and (
+            self._SOFT_404_RE.search(snippet)
+            or "automated queries" in snippet.lower()
+            or "google.com/sorry" in snippet.lower()
+        ):
             return False, raw
         if not is_safe_http_url(final_u):
             final_u = raw
@@ -496,17 +547,20 @@ class WebSearchAdapter:
         collected: List[WebSearchItem] = []
         last_err = ""
 
-        # Step 1: Try Bing RSS first (provides direct original URLs & avoids Google News 429 rate-limits)
+        # Step 1: Try Bing RSS first (provides direct original URLs & avoids Google Sorry/429 blocks)
         try:
-            if prefer_bing_web:
-                b_items = self._fetch_bing_rss(query, keywords, limit=limit, channel_label=channel_label, web_mode=True)
-                if not b_items:
-                    b_items = self._fetch_bing_rss(query, keywords, limit=limit, channel_label=channel_label, web_mode=False)
-            else:
-                b_items = self._fetch_bing_rss(query, keywords, limit=limit, channel_label=channel_label, web_mode=False)
-                if not b_items:
-                    b_items = self._fetch_bing_rss(query, keywords, limit=limit, channel_label=channel_label, web_mode=True)
+            first_mode = bool(prefer_bing_web)
+            b_items = self._fetch_bing_rss(query, keywords, limit=limit, channel_label=channel_label, web_mode=first_mode)
             collected.extend(b_items)
+            if len(collected) < max(4, limit // 2):
+                b2_items = self._fetch_bing_rss(
+                    query, keywords, limit=limit, channel_label=channel_label, web_mode=(not first_mode)
+                )
+                seen_u = {x.url for x in collected}
+                for it in b2_items:
+                    if it.url and it.url not in seen_u:
+                        collected.append(it)
+                        seen_u.add(it.url)
         except Exception as exc:
             last_err = str(exc)
 
@@ -688,6 +742,10 @@ class WebSearchAdapter:
                 parts = raw_title.rsplit(" - ", 1)
                 raw_title, source_name = parts[0].strip(), parts[1].strip()
             link = (node.findtext("link") or "").strip()
+            if _is_google_wrapper_or_sorry(link):
+                link = _try_decode_gnews_url_offline(link)
+            if not link or _is_google_wrapper_or_sorry(link):
+                continue
             pub = _parse_rss_date((node.findtext("pubDate") or "").strip())
             desc = _strip_html(node.findtext("description") or "")
             matched = [k for k in keywords if k.lower() in f"{raw_title} {desc}".lower()]
