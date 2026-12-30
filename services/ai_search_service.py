@@ -350,7 +350,8 @@ class AISearchService:
             ]
             sys_p = (
                 "你是企業 AI 萬能搜尋助手。請嚴格根據下方搜尋到的本機文件、系統資料與網頁線索，"
-                "用簡潔繁體中文直接回答使用者需求，並務必附上完整本機 Windows 檔案路徑或網頁連結（讓使用者可直接點擊開啟），絕不編造未出現的資料。"
+                "用繁體中文條列（使用 Markdown 編號清單 `1.` `2.` `3.`，每點限 1 句精簡重點）直接回答使用者需求，"
+                "網頁來源請用 `[開啟原文](網址)`、本機檔案請附完整路徑（讓使用者可直接點擊），絕不編造未出現的資料。"
             )
             try:
                 ai_answer = self.llm.chat(
@@ -385,11 +386,21 @@ class AISearchService:
     @staticmethod
     def _fallback_summary(query: str, hits: List[SearchHit], counts: Dict[str, int]) -> str:
         top_lines: List[str] = []
-        for h in hits[:5]:
-            loc_suffix = f" ｜ {h.open_target}" if h.open_target else ""
-            top_lines.append(f"• **[{h.source_label}] {h.title}**：{h.snippet}{loc_suffix}")
+        for idx, h in enumerate(hits[:5], start=1):
+            snip = str(h.snippet or "").strip().replace("\n", " ")
+            if len(snip) > 65:
+                snip = snip[:65].rstrip() + "…"
+            target = str(h.open_target or "").strip()
+            if target.startswith(("http://", "https://")):
+                link_part = f" — [開啟原文]({target})"
+            elif target:
+                link_part = f" — {target}"
+            else:
+                link_part = ""
+            body = f"：{snip}" if snip else ""
+            top_lines.append(f"{idx}. **[{h.source_label}] {h.title}**{body}{link_part}")
         return (
             f"共找到 **{len(hits)}** 筆與「{query}」相關的資料"
-            f"（本機文件 {counts.get('local_file', 0)} · 系統業務資料 {counts.get('workbench_db', 0)} · 外網 {counts.get('web', 0)}）：\n"
+            f"（本機文件 {counts.get('local_file', 0)} · 系統業務資料 {counts.get('workbench_db', 0)} · 外網 {counts.get('web', 0)}）：\n\n"
             + "\n".join(top_lines)
         )
