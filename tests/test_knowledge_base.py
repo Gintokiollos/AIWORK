@@ -84,13 +84,14 @@ def test_kb_catalog_counting_and_clean_extractive_markdown(tmp_path: Path) -> No
 
     kb.index_files([(f1, "public"), (f2, "public"), (f3, "public")])
 
-    # Exact count of 型錄 files
-    ans = kb.ask("知識庫中一共有多少型錄", user_role="public")
-    assert ans.has_sufficient_evidence is True
-    assert "2 份" in ans.answer
-    assert "型錄-IOT控制系統.txt" in ans.answer
-    assert "型錄-多合一空氣品質監測器.txt" in ans.answer
-    assert "AIWORK_使用教學.md" not in ans.answer
+    # Exact count of 型錄 files (both "一共有多少型錄" and "有甚麼裝置型錄")
+    for q in ("知識庫中一共有多少型錄", "知識庫中有甚麼裝置型錄"):
+        ans = kb.ask(q, user_role="public")
+        assert ans.has_sufficient_evidence is True
+        assert "2 份" in ans.answer
+        assert "型錄-IOT控制系統.txt" in ans.answer
+        assert "型錄-多合一空氣品質監測器.txt" in ans.answer
+        assert "AIWORK_使用教學.md" not in ans.answer
 
     # Extractive fallback strips raw markdown image syntax
     ans2 = kb.ask("教學 支援 pdf", user_role="public")

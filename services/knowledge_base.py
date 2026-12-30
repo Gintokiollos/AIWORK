@@ -594,7 +594,7 @@ class KnowledgeBaseService:
     ) -> Optional[KnowledgeAnswer]:
         """Answer file-counting / listing questions directly from kb_documents for 100% accuracy."""
         q = (question or "").strip()
-        if not re.search(r"(?:有多少|多少|幾份|幾個|幾本|幾筆|有哪些|列出|清單|一共|總共)", q):
+        if not re.search(r"(?:有多少|多少|幾份|幾個|幾本|幾筆|幾種|幾款|哪幾|有哪些|有甚麼|有什麼|甚麼|什麼|列出|清單|一共|總共)", q):
             return None
         allowed = self.allowed_roles_for(user_role)
         docs = [d for d in self.db.list_kb_documents() if d.get("access_role") in allowed]
@@ -603,15 +603,22 @@ class KnowledgeBaseService:
 
         # Strip boilerplate question words to isolate optional filename filter (e.g. "型錄", "報價", "合約")
         target = re.sub(
-            r"(?:請問|幫我查|幫我找|查詢|知識庫|記憶庫|系統|目前|裡面|裏面|之中|裡|裏|中|一共有|一共|總共有|總共|共有|有|多少|幾份|幾個|幾本|幾筆|份|個|本|筆|有哪些|列出|清單|全部|所有|文件|檔案|資料|呢|嗎|[？?。，,！!\s])+",
+            r"(?:請問|幫我查|幫我找|查詢|知識庫|記憶庫|系統|目前|裡面|裏面|之中|裡|裏|中|一共有|一共|總共有|總共|共有|有|多少|幾份|幾個|幾本|幾筆|幾種|幾款|哪幾|份|個|本|筆|種|款|哪些|甚麼|什麼|列出|清單|全部|所有|文件|檔案|資料|呢|嗎|[？?。，,！!\s])+",
             "",
             q,
         ).strip()
 
         if target:
             matched = [d for d in docs if target.lower() in str(d.get("filename") or "").lower()]
+            # If a compound phrase like "裝置型錄" misses verbatim, try its 2-char sub-tokens (e.g. "型錄")
+            if not matched and len(target) >= 3:
+                sub_tokens = [target[i : i + 2] for i in range(0, len(target) - 1)]
+                matched = [
+                    d for d in docs
+                    if any(tok.lower() in str(d.get("filename") or "").lower() for tok in sub_tokens)
+                ]
             if not matched:
-                return None  # Let normal chunk retrieval handle content-level counting (e.g. "有多少個感測器")
+                return None  # Let normal chunk retrieval handle content-level questions
             header = f"知識庫中共有 **{len(matched)} 份**符合「{target}」的文件："
         else:
             matched = docs
@@ -693,15 +700,31 @@ class KnowledgeBaseService:
             progress_cb(2, 2, "正在彙整回答與來源引用…")
 
         if self.llm.is_live or self.llm._raw_caller is not None:
+            allowed = self.allowed_roles_for(user_role)
+            catalog_names = [
+                str(d.get("filename") or "")
+                for d in self.db.list_kb_documents()
+                if d.get("access_role") in allowed and d.get("filename")
+            ]
+            catalog_block = (
+                f"目前知識庫已索引文件清單（共 {len(catalog_names)} 份）："
+                + "、".join(catalog_names[:50])
+                if catalog_names
+                else ""
+            )
             context_blocks = "\n\n".join(
                 f"{h.citation_tag}\n{h.content}" for h in relevant
             )
             sys_prompt = (
-                "你是企業內部知識庫助手。你只能根據提供的『記憶庫片段』回答問題，嚴禁編造片段以外的數據或事實。"
-                "回答必須使用繁體中文，並在每個關鍵結論後附上引用標記，格式嚴格為 [來源：檔名 #片段]。"
-                "如果片段不足以回答問題，請明確回覆「目前記憶庫查無足夠資料」。"
+                "你是企業內部知識庫助手。你只能根據提供的『已索引文件清單』與『記憶庫片段』回答問題，嚴禁編造以外的數據或事實。"
+                "回答必須使用繁體中文，條理清晰（必要時用 Markdown 編號清單），並在每個關鍵結論後附上引用標記，格式嚴格為 [來源：檔名 #片段]。"
+                "如果片段與清單皆不足以回答問題，請明確回覆「目前記憶庫查無足夠資料」。"
             )
-            usr_prompt = f"員工提問：{question}\n\n記憶庫片段：\n{context_blocks}"
+            usr_prompt = (
+                f"員工提問：{question}\n\n"
+                + (f"{catalog_block}\n\n" if catalog_block else "")
+                + f"記憶庫片段：\n{context_blocks}"
+            )
             try:
                 answer_text = self.llm.complete_text(sys_prompt, usr_prompt, max_tokens=800)
                 if "[來源：" not in answer_text and "查無足夠資料" not in answer_text:
