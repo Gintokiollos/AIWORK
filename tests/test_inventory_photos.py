@@ -47,3 +47,34 @@ def test_inventory_photo_archive_on_dialogue_and_manual_attach(tmp_path: Path) -
     # 4. Verify audit log recorded the photo attachments
     logs = svc.list_logs(10)
     assert any("匯入照片" in str(lg.get("action") or "") for lg in logs)
+
+
+def test_inventory_photos_reject_non_images_and_deduplicate_multi_item_batch(tmp_path: Path) -> None:
+    import pytest
+
+    db = WorkbenchDB(tmp_path / "inv_guard.db")
+    svc = InventoryService(db, llm=None, csv_path=tmp_path / "inventory" / "cleaning_inventory.csv")
+
+    # Reject non-image extension (.exe) and 0-byte image
+    bad_exe = tmp_path / "evil.exe"
+    bad_exe.write_bytes(b"MZ12345")
+    empty_jpg = tmp_path / "empty.jpg"
+    empty_jpg.write_bytes(b"")
+
+    good_jpg = tmp_path / "delivery.jpg"
+    good_jpg.write_bytes(b"\xff\xd8\xff\xe0REALJPEG")
+
+    # Multi-item intake with 1 photo -> should create ONLY 1 archived file on disk (not 2)
+    updated, _csv_p, msg = svc.process_dialogue(
+        "剛進貨 20 瓶漂白水、10 支拖把放總倉",
+        photo_paths=[good_jpg, bad_exe, empty_jpg],
+    )
+    assert len(updated) == 2
+    assert "匯入 1 張照片" in msg
+    archived_files = list(svc.photos_dir.iterdir())
+    assert len(archived_files) == 1
+    assert svc.get_item_photos(updated[0]) == svc.get_item_photos(updated[1])
+
+    # Manual attach with only invalid files raises ValueError
+    with pytest.raises(ValueError):
+        svc.attach_photos(int(updated[0]["item_id"]), [bad_exe, empty_jpg])

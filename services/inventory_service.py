@@ -185,29 +185,45 @@ class InventoryService:
             pass
         return [raw]
 
-    def attach_photos(
-        self,
-        item_id: int,
-        src_paths: List[Path | str],
-        note: str = "",
-    ) -> Tuple[Dict[str, Any], Path]:
-        """Copy selected photos into permanent data/inventory/photos/ archive and bind to item."""
+    _ALLOWED_PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+    _MAX_PHOTO_BYTES = 20 * 1024 * 1024  # 20 MB per photo
+
+    def _archive_photo_files(self, prefix: str, src_paths: List[Path | str]) -> List[str]:
+        """Validate image extension & size (<=20 MB) and copy once into data/inventory/photos/."""
         archived: List[str] = []
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         for idx, raw_p in enumerate(src_paths, start=1):
             src = Path(raw_p)
             if not src.exists() or not src.is_file():
                 continue
-            ext = src.suffix.lower() if src.suffix else ".jpg"
-            dst = self.photos_dir / f"inv_{item_id}_{stamp}_{idx}{ext}"
+            ext = src.suffix.lower()
+            if ext not in self._ALLOWED_PHOTO_EXTS:
+                continue
+            try:
+                sz = src.stat().st_size
+            except OSError:
+                continue
+            if sz <= 0 or sz > self._MAX_PHOTO_BYTES:
+                continue
+            dst = self.photos_dir / f"{prefix}_{stamp}_{idx}{ext}"
             seq = 1
             while dst.exists():
-                dst = self.photos_dir / f"inv_{item_id}_{stamp}_{idx}_{seq}{ext}"
+                dst = self.photos_dir / f"{prefix}_{stamp}_{idx}_{seq}{ext}"
                 seq += 1
             shutil.copy2(src, dst)
             archived.append(str(dst.resolve()))
+        return archived
+
+    def attach_photos(
+        self,
+        item_id: int,
+        src_paths: List[Path | str],
+        note: str = "",
+    ) -> Tuple[Dict[str, Any], Path]:
+        """Copy selected valid images into permanent data/inventory/photos/ archive and bind to item."""
+        archived = self._archive_photo_files(f"inv_{item_id}", src_paths)
         if not archived:
-            raise ValueError("所選圖片檔案不存在或無法讀取。")
+            raise ValueError("所選檔案不是有效圖片（僅支援 JPG/PNG/WEBP/BMP，且單張上限 20 MB）。")
         saved = self.db.attach_inventory_photos(item_id, archived, note=note)
         csv_p = self.sync_csv()
         self.db.log_task(
@@ -368,19 +384,20 @@ class InventoryService:
         attached_count = 0
         photo_err = ""
         if photo_paths:
-            valid_src = [p for p in photo_paths if Path(p).exists() and Path(p).is_file()]
-            if not valid_src:
-                photo_err = "（照片檔案不存在或已移走，未成功歸檔）"
+            # Copy each valid image ONCE and bind to all updated items (avoids N-way disk duplication & N CSV writes)
+            archived_once = self._archive_photo_files("inv_batch", list(photo_paths))
+            if not archived_once:
+                photo_err = "（照片檔案不存在、非有效圖片或超過 20 MB，未歸檔）"
             else:
+                batch_note = f"隨對話入庫附圖：{text.strip()[:50]}"
                 for idx_u, saved_it in enumerate(updated):
                     try:
-                        saved_with_p, _ = self.attach_photos(
+                        updated[idx_u] = self.db.attach_inventory_photos(
                             int(saved_it["item_id"]),
-                            list(valid_src),
-                            note=f"隨對話入庫附圖：{text.strip()[:50]}",
+                            archived_once,
+                            note=batch_note,
                         )
-                        updated[idx_u] = saved_with_p
-                        attached_count = len(valid_src)
+                        attached_count = len(archived_once)
                     except Exception as exc:
                         photo_err = f"（照片歸檔失敗：{exc}）"
 

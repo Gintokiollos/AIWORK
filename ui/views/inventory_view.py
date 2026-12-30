@@ -129,7 +129,7 @@ class InventoryView(BaseModuleView):
         chat_row.setSpacing(8)
         self.dialogue_edit = QLineEdit()
         self.dialogue_edit.setPlaceholderText(
-            "💬 直接輸入：進貨 20 瓶漂白水、15 支拖把放總倉 ／ 皇朝廣場領用 5 瓶漂白水 ／ 盤點垃圾袋剩 6 卷"
+            "直接輸入：進貨 20 瓶漂白水、15 支拖把放總倉 ／ 皇朝廣場領用 5 瓶漂白水 ／ 盤點垃圾袋剩 6 卷"
         )
         self.dialogue_edit.returnPressed.connect(self._on_submit_dialogue)
         self.btn_attach_pending = QPushButton("附照片…")
@@ -166,7 +166,7 @@ class InventoryView(BaseModuleView):
         # ---- Secondary Action Bar ----
         bar = FlowLayout(h_spacing=8, v_spacing=6)
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("🔍 搜尋品名、分類或存放位置…")
+        self.search_edit.setPlaceholderText("搜尋品名、分類或存放位置…")
         self.search_edit.setMinimumWidth(220)
         self.search_edit.textChanged.connect(self._apply_filter)
         bar.addWidget(self.search_edit)
@@ -358,13 +358,31 @@ class InventoryView(BaseModuleView):
         )
         if not files:
             return
-        try:
-            saved, _csv_p = self.service.attach_photos(int(rec["item_id"]), files)
-            self.on_refresh()
-            total = len(self.service.get_item_photos(saved))
-            self.status_message.emit(f"已為「{saved['name']}」匯入 {len(files)} 張照片（累計 {total} 張）並同步 CSV。")
-        except Exception as exc:
-            show_friendly_error(self, "匯入照片失敗", str(exc))
+        self.btn_import_photo.setEnabled(False)
+        self.btn_import_photo.setText("匯入中…")
+
+        def _done(res: object) -> None:
+            self.btn_import_photo.setEnabled(True)
+            self.btn_import_photo.setText("匯入照片…")
+            if isinstance(res, tuple) and len(res) == 2:
+                saved, _csv_p = res
+                self.on_refresh()
+                total = len(self.service.get_item_photos(saved))
+                self.status_message.emit(f"已為「{saved['name']}」匯入 {len(files)} 張照片（累計 {total} 張）並同步 CSV。")
+
+        def _err(msg: str) -> None:
+            self.btn_import_photo.setEnabled(True)
+            self.btn_import_photo.setText("匯入照片…")
+            show_friendly_error(self, "匯入照片失敗", msg)
+
+        self.run_in_background(
+            self.service.attach_photos,
+            int(rec["item_id"]),
+            files,
+            pass_callbacks=False,
+            on_success=_done,
+            on_error=_err,
+        )
 
     def _on_view_selected_photos(self) -> None:
         rec = self._selected_record()
