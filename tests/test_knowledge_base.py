@@ -135,7 +135,8 @@ def test_kb_ai_first_retrieval_picks_product_brochures_for_company_products(
         ),
     )
 
-    ans = kb.ask("公司產品", user_role="public")
-    assert ans.has_sufficient_evidence is True
-    assert ans.retrieval_mode == "AI 智能選檔搜尋"
-    assert "DO16" in ans.answer and "IAQS" in ans.answer
+    for q in ("公司產品", "公司有甚麼產品他們的價格"):
+        ans = kb.ask(q, user_role="public")
+        assert ans.has_sufficient_evidence is True
+        assert ans.retrieval_mode == "AI 智能選檔搜尋"
+        assert "DO16" in ans.answer and "IAQS" in ans.answer

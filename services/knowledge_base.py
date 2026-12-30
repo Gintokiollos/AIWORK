@@ -592,9 +592,14 @@ class KnowledgeBaseService:
     def _try_answer_catalog_count(
         self, question: str, user_role: str
     ) -> Optional[KnowledgeAnswer]:
-        """Answer file-counting / listing questions directly from kb_documents for 100% accuracy."""
+        """Only short-circuit for pure KB file-count/listing queries (never intercept content questions like prices/specs)."""
         q = (question or "").strip()
-        if not re.search(r"(?:有多少|多少|幾份|幾個|幾本|幾筆|幾種|幾款|哪幾|有哪些|有甚麼|有什麼|甚麼|什麼|列出|清單|一共|總共)", q):
+        if not re.search(r"(?:知識庫|記憶庫|檔案|文件)", q):
+            return None
+        if not re.search(r"(?:有多少|幾份|幾個|幾本|幾筆|一共|總共|有哪些|有甚麼|有什麼|列出|清單)", q):
+            return None
+        # If user asks about actual content (prices, specs, details, comparisons), let AI read the files!
+        if re.search(r"(?:價格|單價|多少錢|費用|報價多少|規格|參數|功能|條款|比較|差異|介紹|怎麼|如何|內容)", q):
             return None
         allowed = self.allowed_roles_for(user_role)
         docs = [d for d in self.db.list_kb_documents() if d.get("access_role") in allowed]
@@ -652,7 +657,7 @@ class KnowledgeBaseService:
         )
 
     def _ai_retrieve_relevant_chunks(
-        self, question: str, user_role: str, max_docs: int = 6, max_chunks: int = 10
+        self, question: str, user_role: str, max_docs: int = 6, max_chunks: int = 16
     ) -> List[RetrievedChunk]:
         """AI-first Stage 1: let the LLM inspect the permitted document catalog + previews and pick relevant files."""
         if not self.llm.is_live:
@@ -731,7 +736,7 @@ class KnowledgeBaseService:
         if catalog_ans is not None:
             return catalog_ans
 
-        ai_picked = self._ai_retrieve_relevant_chunks(question, user_role=user_role, max_docs=6, max_chunks=10)
+        ai_picked = self._ai_retrieve_relevant_chunks(question, user_role=user_role, max_docs=6, max_chunks=16)
         hits, mode = self.retrieve(question, user_role=user_role, top_k=top_k)
         if ai_picked:
             mode = "AI 智能選檔搜尋"
@@ -765,7 +770,7 @@ class KnowledgeBaseService:
                 retrieval_mode=mode,
             )
 
-        max_ctx = 10 if ai_picked else top_k
+        max_ctx = 16 if ai_picked else top_k
         relevant = [h for h in hits if h.score >= max(0.18, self.score_threshold * 0.7)][:max_ctx]
         if progress_cb:
             progress_cb(2, 2, "正在彙整回答與來源引用…")
