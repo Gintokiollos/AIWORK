@@ -97,3 +97,45 @@ def test_kb_catalog_counting_and_clean_extractive_markdown(tmp_path: Path) -> No
     ans2 = kb.ask("教學 支援 pdf", user_role="public")
     assert "![預覽圖]" not in ans2.answer
     assert "images/07_kb.png" not in ans2.answer
+
+
+def test_kb_ai_first_retrieval_picks_product_brochures_for_company_products(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from core.config import AppConfig
+    from core.db import WorkbenchDB
+    from core.llm_adapter import LLMAdapter
+    from services.knowledge_base import KnowledgeBaseService
+
+    db = WorkbenchDB(tmp_path / "kb_ai_route.db")
+    cfg = AppConfig(ai_mode="auto", llm_api_key="sk-test", llm_base_url="https://router.gpufree.cn/v1")
+    llm = LLMAdapter(cfg)
+    kb = KnowledgeBaseService(db, llm)
+
+    f_hb = tmp_path / "company_handbook.md"
+    f_hb.write_text("公司員工手冊：上班時間 09:00-18:00，請遵守公司規定。", encoding="utf-8")
+    f_p1 = tmp_path / "型錄-IOT控制系統(DO16).txt"
+    f_p1.write_text("DO16 智能邏輯控制系統，支援 16 路繼電器控制與遠端節能排程。", encoding="utf-8")
+    f_p2 = tmp_path / "型錄-多合一空氣品質監測器(IAQS).txt"
+    f_p2.write_text("IAQS 室內空氣品質監測器，即時監測 CO2、PM2.5、溫濕度。", encoding="utf-8")
+    kb.index_files([(f_hb, "public"), (f_p1, "public"), (f_p2, "public")])
+
+    docs = {d["filename"]: int(d["doc_id"]) for d in db.list_kb_documents()}
+    p_ids = [docs["型錄-IOT控制系統(DO16).txt"], docs["型錄-多合一空氣品質監測器(IAQS).txt"]]
+
+    monkeypatch.setattr(llm, "complete_json", lambda _s, _u, **_kw: {"doc_ids": p_ids})
+    monkeypatch.setattr(
+        llm,
+        "complete_text",
+        lambda _s, u, **_kw: (
+            "1. **DO16 智能邏輯控制系統** [來源：型錄-IOT控制系統(DO16).txt #段落 1]\n"
+            "2. **IAQS 多合一空氣品質監測器** [來源：型錄-多合一空氣品質監測器(IAQS).txt #段落 1]"
+            if "DO16" in u and "IAQS" in u
+            else "目前記憶庫查無足夠資料"
+        ),
+    )
+
+    ans = kb.ask("公司產品", user_role="public")
+    assert ans.has_sufficient_evidence is True
+    assert ans.retrieval_mode == "AI 智能選檔搜尋"
+    assert "DO16" in ans.answer and "IAQS" in ans.answer
