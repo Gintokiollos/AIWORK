@@ -530,7 +530,7 @@ class DocOrganizerView(BaseModuleView):
                     remaining = [p for p in self.file_list.get_file_paths() if Path(p).exists()]
                     self.file_list.clear()
                     if remaining:
-                        self.file_list.add_files(remaining)
+                        self.file_list.add_paths(remaining)
                     lines = [f"• {a['note']}" for a in res.get("actions", [])[:15]]
                     detail = "\n".join(lines) if lines else str(res.get("message"))
                     QMessageBox.information(
@@ -546,6 +546,11 @@ class DocOrganizerView(BaseModuleView):
             self.btn_nl_run.setText("AI 執行歸檔工具")
             show_friendly_error(self, "AI 歸檔執行失敗", msg)
 
+        def _cancelled() -> None:
+            self.btn_nl_run.setEnabled(True)
+            self.btn_nl_run.setText("AI 執行歸檔工具")
+            self.status_message.emit("已取消 AI 歸檔任務。")
+
         self.run_in_background(
             self.service.execute_nl_organize_command,
             cmd,
@@ -555,4 +560,5 @@ class DocOrganizerView(BaseModuleView):
             pass_callbacks=False,
             on_success=_done,
             on_error=_err,
+            on_cancel=_cancelled,
         )

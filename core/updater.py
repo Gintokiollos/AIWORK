@@ -256,6 +256,8 @@ def download_update_package(
     dest_dir.mkdir(parents=True, exist_ok=True)
     safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", release.asset_name or f"AIWORK_v{release.version}.zip")
     out_path = dest_dir / safe_name
+    # Clear any stale/corrupt file from a previous run so we never blindly Range-append to unknown bytes
+    out_path.unlink(missing_ok=True)
 
     headers = {
         "Accept": "application/octet-stream",
@@ -317,6 +319,17 @@ def download_update_package(
         except (InterruptedError, ValueError):
             out_path.unlink(missing_ok=True)
             raise
+        except urllib.error.HTTPError as exc:
+            last_exc = exc
+            if exc.code == 416:
+                out_path.unlink(missing_ok=True)
+            if attempt < max_attempts:
+                if progress_cb:
+                    progress_cb(0, 0, f"網路暫時中斷，正在進行第 {attempt + 1}/{max_attempts} 次重試…")
+                time.sleep(1.2 * attempt)
+                continue
+            out_path.unlink(missing_ok=True)
+            raise last_exc
         except Exception as exc:
             last_exc = exc
             if attempt < max_attempts:

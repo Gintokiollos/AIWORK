@@ -362,10 +362,11 @@ class KnowledgeBaseService:
                     ]
                     if not valid_chunks:
                         continue
+                    role = str(d.get("access_role") or "public").strip().lower() or "public"
                     self.db.add_kb_document(
                         filename=fname,
                         source_path=f"{zp.resolve()}#{fname}",
-                        access_role="public",
+                        access_role=role,
                         chunks=valid_chunks,
                         is_demo=False,
                     )
@@ -386,7 +387,7 @@ class KnowledgeBaseService:
                     "warnings": [],
                 }
 
-            # Fallback: plain .zip of raw documents -> safely extract to temp dir and index_folder()
+            # Fallback: plain .zip of raw documents -> safely extract to temp dir and index with stable virtual source_path
             if replace_existing:
                 self.db.clear_kb()
             with tempfile.TemporaryDirectory(prefix="aiwork_kb_zip_") as td:
@@ -395,12 +396,29 @@ class KnowledgeBaseService:
                     dest = (td_path / info.filename).resolve()
                     dest.relative_to(td_path)
                 zf.extractall(td_path)
-                summary = self.index_folder(
-                    td_path,
-                    access_role="public",
+                supported, skipped = self.collect_supported_files(td_path)
+                if not supported:
+                    return {
+                        "indexed_docs": 0,
+                        "total_chunks": 0,
+                        "scanned_files": 0,
+                        "skipped_files": skipped,
+                        "mode": "raw_zip",
+                        "warnings": [f"壓縮檔中未找到支援的文件格式（已略過 {skipped} 個其他檔案）。"],
+                    }
+                override_map = {
+                    p.resolve(): f"{zp.resolve()}#{p.resolve().relative_to(td_path).as_posix()}"
+                    for p in supported
+                }
+                summary = self.index_files(
+                    [(p, "public") for p in supported],
+                    is_demo=False,
                     progress_cb=progress_cb,
                     cancel_check=cancel_check,
+                    source_path_override=override_map,
                 )
+                summary["scanned_files"] = len(supported)
+                summary["skipped_files"] = skipped
                 summary["mode"] = "raw_zip"
                 return summary
 
@@ -410,6 +428,7 @@ class KnowledgeBaseService:
         is_demo: bool = False,
         progress_cb: Optional[Callable[[int, int, str], None]] = None,
         cancel_check: Optional[Callable[[], bool]] = None,
+        source_path_override: Optional[Dict[Path, str]] = None,
     ) -> Dict[str, Any]:
         indexed_docs = 0
         total_chunks = 0
@@ -436,9 +455,15 @@ class KnowledgeBaseService:
                     for ch, vec in zip(chunks, vectors):
                         ch["embedding"] = vec
 
+            resolved_src = parsed.path.resolve()
+            effective_source = (
+                source_path_override.get(resolved_src, str(resolved_src))
+                if source_path_override
+                else str(resolved_src)
+            )
             self.db.add_kb_document(
                 filename=parsed.filename,
-                source_path=str(parsed.path.resolve()),
+                source_path=effective_source,
                 access_role=(role or "public").strip().lower(),
                 chunks=chunks,
                 is_demo=is_demo,

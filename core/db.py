@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import sqlite3
 from contextlib import contextmanager
@@ -916,10 +917,16 @@ class WorkbenchDB:
         clean_name = str(name or "").strip()
         if not clean_name:
             raise ValueError("物資名稱不可為空")
+        if not math.isfinite(float(delta)):
+            raise ValueError("變動數量必須為有效數字")
+        if set_qty is not None and not math.isfinite(float(set_qty)):
+            raise ValueError("盤點數量必須為有效數字")
+        if min_stock is not None and not math.isfinite(float(min_stock)):
+            raise ValueError("安全庫存必須為有效數字")
         now = datetime.now().isoformat(timespec="seconds")
         with self.connect() as conn:
             row = conn.execute(
-                "SELECT * FROM inventory_items WHERE name = ?", (clean_name,)
+                "SELECT * FROM inventory_items WHERE LOWER(name) = LOWER(?)", (clean_name,)
             ).fetchone()
             if row:
                 item_id = int(row["item_id"])

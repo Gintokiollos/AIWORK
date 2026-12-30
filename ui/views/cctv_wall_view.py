@@ -473,7 +473,7 @@ class CCTVWallView(BaseModuleView):
         self.btn_close_walls = QPushButton("關閉外接螢幕牆")
         self.btn_close_walls.setProperty("danger", True)
         self.btn_close_walls.setVisible(False)
-        self.btn_close_walls.clicked.connect(self.close_external_walls)
+        self.btn_close_walls.clicked.connect(lambda _checked=False: self.close_external_walls(resume_embedded=True))
         bar.addWidget(self.btn_close_walls)
 
         self.split_combo = QComboBox()
@@ -698,8 +698,14 @@ class CCTVWallView(BaseModuleView):
             self.btn_scan.setText("自動搜尋區網鏡頭")
             show_friendly_error(self, "搜尋鏡頭失敗", msg)
 
+        def _cancelled() -> None:
+            self.btn_scan.setEnabled(True)
+            self.btn_scan.setText("自動搜尋區網鏡頭")
+            self.status_message.emit("已取消搜尋區網鏡頭。")
+
         worker.finished_ok.connect(_done)
         worker.failed.connect(_err)
+        worker.cancelled.connect(_cancelled)
         worker.start()
 
     def _on_allocate_screens(self) -> None:

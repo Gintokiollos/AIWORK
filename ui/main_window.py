@@ -580,6 +580,14 @@ class MainWindow(QMainWindow):
         self._refresh_mode_status()
 
     def _on_send_materials_to_video_studio(self, records: list, keywords: list) -> None:
+        video_item = self.sidebar.item(3)
+        if video_item is None or video_item.isHidden():
+            QMessageBox.information(
+                self,
+                "腳本剪輯模組尚未啟用",
+                "目前行業功能模版已隱藏「腳本剪輯」模組。請先於左下角切換行業模版，或在「系統設定」勾選啟用「腳本剪輯」後再使用一鍵轉 AI 短片。",
+            )
+            return
         self.navigate_to_module(3)
         self.video_view.start_web_material_pipeline(records, keywords)
 

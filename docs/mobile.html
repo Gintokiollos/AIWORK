@@ -814,7 +814,8 @@ function decodeQrFromFile(ev) {
   reader.readAsDataURL(file);
 }
 
-const todayStr = new Date().toISOString().slice(0, 10);
+const _nowLocal = new Date();
+const todayStr = `${_nowLocal.getFullYear()}-${String(_nowLocal.getMonth() + 1).padStart(2, '0')}-${String(_nowLocal.getDate()).padStart(2, '0')}`;
 document.getElementById('lvStart').value = todayStr;
 document.getElementById('lvEnd').value = todayStr;
 

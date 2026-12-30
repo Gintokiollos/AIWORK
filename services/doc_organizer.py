@@ -611,7 +611,7 @@ class DocOrganizerService:
         )
         explicit_root: Optional[Path] = None
         if m_win_dir:
-            cand_root = Path(m_win_dir.group(1).rstrip("\\/"))
+            cand_root = Path(m_win_dir.group(1).rstrip("\\/")).resolve()
             low_r = str(cand_root).lower()
             blocked_prefixes = ("c:\\windows", "c:\\program files", "c:\\programdata")
             if not any(low_r.startswith(b) for b in blocked_prefixes) and cand_root.anchor and Path(cand_root.anchor).exists():

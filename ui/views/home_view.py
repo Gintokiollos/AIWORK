@@ -484,6 +484,11 @@ class HomeView(BaseModuleView):
             self.lbl_mem_answer.setText(f"深度反思失敗：{msg}")
             self.lbl_mem_answer.setVisible(True)
 
+        def _relearn_cancelled() -> None:
+            self.btn_relearn.setEnabled(True)
+            self.btn_relearn.setText("深度反思學習")
+            self.status_message.emit("已取消深度反思學習。")
+
         self.run_in_background(
             self.memory_service.learn_from_workspace,
             allow_llm_reflection=True,
@@ -491,6 +496,7 @@ class HomeView(BaseModuleView):
             pass_callbacks=False,
             on_success=_done,
             on_error=_err,
+            on_cancel=_relearn_cancelled,
         )
 
     def _on_ask_workspace(self) -> None:
@@ -513,12 +519,18 @@ class HomeView(BaseModuleView):
             self.lbl_mem_answer.setText(f"查詢失敗：{msg}")
             self.lbl_mem_answer.setVisible(True)
 
+        def _ask_cancelled() -> None:
+            self.btn_mem_ask.setEnabled(True)
+            self.btn_mem_ask.setText("問 AI ／ 教習慣")
+            self.status_message.emit("已取消 AI 管家查詢。")
+
         self.run_in_background(
             self.memory_service.ask_workspace,
             q,
             pass_callbacks=False,
             on_success=_done,
             on_error=_err,
+            on_cancel=_ask_cancelled,
         )
 
     def on_load_sample_data(self) -> None:

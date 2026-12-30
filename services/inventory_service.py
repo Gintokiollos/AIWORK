@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import re
 import shutil
 from datetime import datetime
@@ -40,6 +41,7 @@ _CATEGORY_HINTS: List[Tuple[str, Tuple[str, ...]]] = [
     ("耗材與垃圾袋", ("垃圾袋", "紙巾", "抹手紙", "廁紙", "手套", "口罩", "海綿", "濾網", "香薰")),
 ]
 
+_IN_WORDS = ("進貨", "入庫", "補貨", "購入", "買了", "剛買", "採購", "新增")
 _OUT_WORDS = ("領用", "領走", "領了", "消耗", "用掉", "用了", "出庫", "拿走", "發出", "扣除", "減少")
 _SET_WORDS = ("盤點", "剩餘", "剩下", "實盤", "清點剩", "目前剩", "改為", "設為")
 
@@ -101,12 +103,14 @@ def parse_inventory_dialogue_deterministic(text: str) -> List[Dict[str, Any]]:
         return s.strip()
 
     for clause in clauses:
-        # Check per-clause mode override
+        # Check per-clause mode override (explicit in/out/set beats global mode)
         c_mode = mode
         if any(w in clause for w in _SET_WORDS):
             c_mode = "set"
         elif any(w in clause for w in _OUT_WORDS):
             c_mode = "out"
+        elif any(w in clause for w in _IN_WORDS):
+            c_mode = "in"
         c_loc = _extract_location(clause) or location
         work_clause = re.sub(
             r"(?:放(?:在|進|入)?|存(?:放|在)|入)[\u4e00-\u9fffA-Za-z0-9]{1,12}(?:倉|庫|室|間|點|樓|廣場|大廈)",
@@ -304,7 +308,7 @@ class InventoryService:
                     qty = float(obj.get("qty", 0))
                 except (TypeError, ValueError):
                     continue
-                if not name or qty < 0:
+                if not name or not math.isfinite(qty) or qty < 0:
                     continue
                 mode = str(obj.get("mode") or "in").strip().lower()
                 if mode not in ("in", "out", "set"):
@@ -341,9 +345,14 @@ class InventoryService:
         for e in entries:
             mode = e["mode"]
             qty = float(e["qty"])
+            if not math.isfinite(qty) or qty < 0:
+                rejected_parts.append(f"「{e['name']}」數量無效，已略過")
+                continue
+            cur_it = existing_map.get(str(e["name"]).strip().lower())
+            canonical_name = str(cur_it["name"]) if cur_it else e["name"]
             if mode == "set":
                 saved = self.db.adjust_inventory_item(
-                    name=e["name"],
+                    name=canonical_name,
                     set_qty=qty,
                     unit=e["unit"],
                     category=e["category"],
@@ -357,17 +366,16 @@ class InventoryService:
                 if qty <= 0:
                     rejected_parts.append(f"「{e['name']}」領用數量必須大於 0")
                     continue
-                cur_it = existing_map.get(str(e["name"]).strip().lower())
                 if cur_it is None:
                     rejected_parts.append(f"庫存中尚無「{e['name']}」，無法領用 {qty:g}{e['unit']}（請先入庫）")
                     continue
                 cur_qty = float(cur_it.get("quantity") or 0.0)
                 if cur_qty <= 0 or cur_qty < qty:
                     unit_disp = str(cur_it.get("unit") or e["unit"])
-                    rejected_parts.append(f"「{e['name']}」目前庫存 {cur_qty:g}{unit_disp}，不足以領用 {qty:g}{e['unit']}")
+                    rejected_parts.append(f"「{canonical_name}」目前庫存 {cur_qty:g}{unit_disp}，不足以領用 {qty:g}{e['unit']}")
                     continue
                 saved = self.db.adjust_inventory_item(
-                    name=e["name"],
+                    name=canonical_name,
                     delta=-qty,
                     unit=e["unit"],
                     category=e["category"],
@@ -379,7 +387,7 @@ class InventoryService:
                 summary_parts.append(f"{saved['name']} -{qty:g}{saved['unit']}（餘 {saved['quantity']:g}）")
             else:
                 saved = self.db.adjust_inventory_item(
-                    name=e["name"],
+                    name=canonical_name,
                     delta=qty,
                     unit=e["unit"],
                     category=e["category"],

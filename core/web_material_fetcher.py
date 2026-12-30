@@ -463,6 +463,17 @@ def _is_valid_binary_magic(head: bytes, expected_kind: str, ext: str = "") -> bo
     return True
 
 
+def _encode_ascii_url(url: str) -> str:
+    p = urllib.parse.urlsplit(str(url or "").strip())
+    return urllib.parse.urlunsplit((
+        p.scheme,
+        p.netloc,
+        urllib.parse.quote(p.path, safe="/:@!$&'()*+,;=-._~%"),
+        urllib.parse.quote(p.query, safe="=&/:@!$'()*+,;?-._~%"),
+        urllib.parse.quote(p.fragment, safe="-._~%"),
+    ))
+
+
 def _download_binary_file(
     url: str,
     dest: Path,
@@ -473,7 +484,7 @@ def _download_binary_file(
     """Download a binary image/attachment safely: validates Content-Type & magic bytes and rejects >max_bytes truncation."""
     if not is_safe_http_url(url):
         return None, "不安全的下載網址"
-    req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
+    req = urllib.request.Request(_encode_ascii_url(url), headers={"User-Agent": _USER_AGENT})
     try:
         total = 0
         head_bytes = b""
@@ -569,7 +580,7 @@ def fetch_original_source(
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
     req = urllib.request.Request(
-        real_url,
+        _encode_ascii_url(real_url),
         headers={
             "User-Agent": _USER_AGENT,
             "Accept": "text/html,application/xhtml+xml,application/pdf,text/plain;q=0.9,*/*;q=0.8",

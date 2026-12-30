@@ -200,7 +200,7 @@ class AISearchService:
 
         # 2. Field dispatches
         for t in self.db.list_field_dispatches(100):
-            blob = f"{t.get('site_name', '')} {t.get('service_item', '')} {t.get('assignee_name', '')} {t.get('status', '')} {t.get('review_note', '')}"
+            blob = f"{t.get('site_name', '')} {t.get('service_item', '')} {t.get('assignee_name', '')} {t.get('status', '')} {t.get('supervisor_note', '')} {t.get('gps_note', '')}"
             sc, snip = _score_text(blob, terms, query)
             if sc > 0:
                 hits.append(

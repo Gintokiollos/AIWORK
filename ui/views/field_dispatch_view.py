@@ -611,6 +611,10 @@ class FieldDispatchView(BaseModuleView):
             self.stop_mqtt_sync()
 
     def stop_mqtt_sync(self, persist: bool = True) -> None:
+        mqtt_worker = getattr(self, "_mqtt_worker", None)
+        if mqtt_worker is not None:
+            self._mqtt_worker = None
+            self._retire_worker(mqtt_worker, wait_ms=1500)
         self._mqtt_sync.stop()
         if persist and self.service.config.mobile_sync_enabled:
             self.service.config.mobile_sync_enabled = False

@@ -873,6 +873,11 @@ class QuoteGeneratorView(BaseModuleView):
             return
         self.smart_drop_zone.btn_pick.setEnabled(False)
         self.smart_drop_zone.lbl_text.setText(f"AI 正在自動辨識 {len(paths)} 份手頭資料類型並套用中…")
+        def _on_smart_cancelled() -> None:
+            self.smart_drop_zone.btn_pick.setEnabled(True)
+            self.smart_drop_zone.lbl_text.setText("已取消識別，可重新拖入或點右側按鈕選擇檔案。")
+            self.status_message.emit("已取消自動識別手頭資料。")
+
         self.run_in_background(
             self.service.classify_and_ingest_files,
             paths,
@@ -880,6 +885,7 @@ class QuoteGeneratorView(BaseModuleView):
             pass_callbacks=False,
             on_success=self._on_smart_ingest_done,
             on_error=self._on_smart_ingest_err,
+            on_cancel=_on_smart_cancelled,
         )
 
     def _on_smart_ingest_done(self, res: object) -> None:

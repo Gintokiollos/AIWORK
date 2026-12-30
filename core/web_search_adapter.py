@@ -354,12 +354,20 @@ class WebSearchAdapter:
         if _is_google_wrapper_or_sorry(raw):
             return False, raw
         headers = {"User-Agent": _USER_AGENT, "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.7"}
+        parsed_u = urllib.parse.urlsplit(raw)
+        ascii_url = urllib.parse.urlunsplit((
+            parsed_u.scheme,
+            parsed_u.netloc,
+            urllib.parse.quote(parsed_u.path, safe="/:@!$&'()*+,;=-._~%"),
+            urllib.parse.quote(parsed_u.query, safe="=&/:@!$'()*+,;?-._~%"),
+            urllib.parse.quote(parsed_u.fragment, safe="-._~%"),
+        ))
 
         def _probe(method: str) -> tuple[int, str, str]:
             hdrs = dict(headers)
             if method == "GET":
                 hdrs["Range"] = "bytes=0-4095"
-            req = urllib.request.Request(raw, headers=hdrs, method=method)
+            req = urllib.request.Request(ascii_url, headers=hdrs, method=method)
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 code = int(getattr(resp, "status", 200) or 200)
                 final_u = str(resp.geturl() or raw)

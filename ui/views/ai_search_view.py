@@ -172,6 +172,11 @@ class AISearchView(BaseModuleView):
         self.lbl_answer.setText("正在掃描本機文件與系統資料，請稍候…")
 
         folders = list(self._custom_folders) if self._custom_folders else None
+        def _on_cancelled() -> None:
+            self.btn_search.setEnabled(True)
+            self.btn_search.setText("AI 開始搜尋")
+            self.status_message.emit("已取消 AI 搜尋。")
+
         self.run_in_background(
             self.service.search,
             q,
@@ -182,6 +187,7 @@ class AISearchView(BaseModuleView):
             pass_callbacks=False,
             on_success=self._on_search_done,
             on_error=self._on_search_err,
+            on_cancel=_on_cancelled,
         )
 
     def _on_search_done(self, res: object) -> None:

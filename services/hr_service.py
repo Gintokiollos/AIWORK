@@ -328,9 +328,15 @@ class HRService:
             "備註": "notes", "notes": "notes",
         }
 
+        existing_ids = {
+            str(e.get("emp_id") or "").strip()
+            for e in self.db.list_hr_employees()
+            if str(e.get("emp_id") or "").strip()
+        }
+        next_auto_num = 1
         reader = csv.DictReader(io.StringIO(text.replace("\x00", "")))
         count = 0
-        for idx, row in enumerate(reader, 1):
+        for row in reader:
             norm: Dict[str, Any] = {}
             for k, v in row.items():
                 if k is None:
@@ -341,7 +347,11 @@ class HRService:
             if not norm.get("name"):
                 continue
             if not norm.get("emp_id"):
-                norm["emp_id"] = f"EMP-{idx:03d}"
+                while f"EMP-{next_auto_num:03d}" in existing_ids:
+                    next_auto_num += 1
+                norm["emp_id"] = f"EMP-{next_auto_num:03d}"
+                next_auto_num += 1
+            existing_ids.add(norm["emp_id"])
             self.db.upsert_hr_employee(norm)
             count += 1
         self.db.log_task(

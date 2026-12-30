@@ -539,10 +539,13 @@ class SettingsDialog(QDialog):
         self.bind_code_status_lbl.setVisible(True)
 
     def _on_check_bind_code(self, save_after: bool = False) -> None:
+        if self._probe_worker and self._probe_worker.isRunning():
+            self.bind_code_status_lbl.setText("連線測試或檢查正在進行中，請稍候完成後再操作。")
+            self.bind_code_status_lbl.setStyleSheet("color: #D97706; font-size: 9pt; font-weight: 600;")
+            self.bind_code_status_lbl.setVisible(True)
+            return
         if save_after:
             self._pending_save_after_check = True
-        if self._probe_worker and self._probe_worker.isRunning():
-            return
         code = normalize_bind_code(self.bind_code_edit.text())
         self.bind_code_edit.blockSignals(True)
         self.bind_code_edit.setText(code)

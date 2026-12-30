@@ -317,6 +317,11 @@ class InventoryView(BaseModuleView):
             self.btn_submit.setText("AI 自動入庫並更新 CSV")
             show_friendly_error(self, "入庫失敗", msg)
 
+        def _cancelled() -> None:
+            self.btn_submit.setEnabled(True)
+            self.btn_submit.setText("AI 自動入庫並更新 CSV")
+            self.status_message.emit("已取消物資入庫操作。")
+
         self.run_in_background(
             self.service.process_dialogue,
             text,
@@ -324,6 +329,7 @@ class InventoryView(BaseModuleView):
             pass_callbacks=False,
             on_success=_done,
             on_error=_err,
+            on_cancel=_cancelled,
         )
 
     def _on_pick_pending_photos(self) -> None:
@@ -375,6 +381,11 @@ class InventoryView(BaseModuleView):
             self.btn_import_photo.setText("匯入照片…")
             show_friendly_error(self, "匯入照片失敗", msg)
 
+        def _photo_cancelled() -> None:
+            self.btn_import_photo.setEnabled(True)
+            self.btn_import_photo.setText("匯入照片…")
+            self.status_message.emit("已取消匯入照片。")
+
         self.run_in_background(
             self.service.attach_photos,
             int(rec["item_id"]),
@@ -382,6 +393,7 @@ class InventoryView(BaseModuleView):
             pass_callbacks=False,
             on_success=_done,
             on_error=_err,
+            on_cancel=_photo_cancelled,
         )
 
     def _on_view_selected_photos(self) -> None:

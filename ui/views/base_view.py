@@ -95,6 +95,7 @@ class BaseModuleView(QWidget):
         *args,
         on_success: Callable,
         on_error: Optional[Callable[[str], None]] = None,
+        on_cancel: Optional[Callable[[], None]] = None,
         pass_callbacks: bool = True,
         **kwargs,
     ) -> TaskWorker:
@@ -108,6 +109,8 @@ class BaseModuleView(QWidget):
         worker.finished_ok.connect(on_success)
         if on_error:
             worker.failed.connect(on_error)
+        if on_cancel:
+            worker.cancelled.connect(on_cancel)
         worker.finished.connect(self.task_finished.emit)
         self.task_started.emit(worker)
         worker.start()

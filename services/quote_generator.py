@@ -1237,8 +1237,6 @@ class QuoteGeneratorService:
 
         def _summary_row_amount(row_txt: str) -> tuple[bool, float]:
             low = row_txt.lower()
-            if any(k in row_txt for k in ("總價合計", "含稅總計", "應付總計", "應付總金額", "總計", "合計")) or "grand total" in low:
-                return True, draft.grand_total
             if any(k in row_txt for k in ("未稅淨額", "未稅小計", "稅前小計", "稅前金額")):
                 return True, draft.net_total
             if any(k in row_txt for k in ("營業稅", "稅額", "稅金")):
@@ -1247,6 +1245,8 @@ class QuoteGeneratorService:
                 return True, -draft.discount_total
             if any(k in row_txt for k in ("未折小計", "原價小計", "原價合計", "小計")) or "subtotal" in low:
                 return True, draft.subtotal
+            if any(k in row_txt for k in ("總價合計", "含稅總計", "應付總計", "應付總金額", "總計", "合計")) or "grand total" in low:
+                return True, draft.grand_total
             return False, 0.0
 
         def _map_item_columns(headers: List[str]) -> Dict[str, int]:
@@ -1505,6 +1505,11 @@ class QuoteGeneratorService:
                     elif needed < existing_slots:
                         ws.delete_rows(item_hdr_row + 1 + needed, amount=existing_slots - needed)
                         first_summary_row -= existing_slots - needed
+                else:
+                    # Template has no summary row: remove leftover sample item rows below the new items
+                    extra_start = item_hdr_row + 1 + needed
+                    if ws.max_row >= extra_start:
+                        ws.delete_rows(extra_start, amount=ws.max_row - extra_start + 1)
 
                 for seq, it in enumerate(draft.items, start=1):
                     target_r = item_hdr_row + seq

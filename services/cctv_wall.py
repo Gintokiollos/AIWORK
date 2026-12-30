@@ -26,10 +26,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
-from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from core.config import AppConfig
 from core.db import WorkbenchDB
+from core.sanitize import is_safe_http_url
 
 _WS_DISCOVERY_MULTICAST = ("239.255.255.250", 3702)
 _RTSP_PORTS: Tuple[int, ...] = (554, 8554)
@@ -699,7 +700,22 @@ class CCTVWallService:
 
 def grab_single_http_jpeg(url: str, timeout: float = 3.0) -> Optional[bytes]:
     """Fetch a single JPEG frame from an HTTP snapshot or MJPEG stream."""
-    req = urllib.request.Request(url, headers={"User-Agent": "AIWORK-CCTV/1.0"})
+    if not is_safe_http_url(url):
+        return None
+    parts = urlsplit(url)
+    headers: Dict[str, str] = {"User-Agent": "AIWORK-CCTV/1.0"}
+    req_url = url
+    if parts.username is not None or parts.password is not None:
+        user = unquote(parts.username or "")
+        pwd = unquote(parts.password or "")
+        token = base64.b64encode(f"{user}:{pwd}".encode("utf-8")).decode("ascii")
+        headers["Authorization"] = f"Basic {token}"
+        host = parts.hostname or ""
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        netloc = f"{host}:{parts.port}" if parts.port else host
+        req_url = urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+    req = urllib.request.Request(req_url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         ctype = (resp.headers.get("Content-Type") or "").lower()
         if "multipart" not in ctype:

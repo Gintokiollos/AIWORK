@@ -208,6 +208,9 @@ class _LeaveDialog(QDialog):
         if not data or not data[0]:
             show_friendly_error(self, "無可用在職員工", "請先新增在職員工後再提交請假申請。")
             return
+        if self.end_date.date() < self.start_date.date():
+            show_friendly_error(self, "日期區間錯誤", "結束日期不可早於開始日期，請重新選擇。")
+            return
         self.accept()
 
     def get_data(self) -> dict:
@@ -786,6 +789,8 @@ class HRView(BaseModuleView):
         self.status_message.emit(f"已完成 {month_ym} 薪資確定性精算（共 {len(self._payroll_rows)} 人）。")
 
     def _on_export_payroll(self) -> None:
+        if self.payroll_table.rowCount() > 0:
+            self._on_calc_payroll()
         if not self._payroll_rows:
             return
         month_ym = self.payroll_month.text().strip() or date.today().strftime("%Y-%m")
