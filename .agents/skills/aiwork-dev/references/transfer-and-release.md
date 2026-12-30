@@ -48,13 +48,12 @@ Update all of the following files (replace `<NewOwner>` / `<NewRepo>` and lowerc
 
 ### App Feature / Bugfix Releases (`vX.Y.Z`)
 1. Run `python scripts/run_self_test.py` (`QT_QPA_PLATFORM=offscreen`, `AI_MODE=mock`) and confirm 100% pass.
-2. Bump `APP_VERSION` in `core/version.py` (e.g., `"1.0.27"`).
+2. Bump `APP_VERSION` in `core/version.py` (e.g., `"1.1.0"`).
 3. Commit, tag, and push:
    ```powershell
    git add core/version.py
-   git commit -m "Release v1.0.27: <short summary>"
-   git tag v1.0.27
-   git push origin main
-   git push origin v1.0.27
+   git commit -m "Bump version to 1.1.0"
+   git tag v1.1.0
+   git push origin main v1.1.0
    ```
 4. `.github/workflows/release.yml` runs `build-windows` (PyInstaller ZIP) and `build-android` (Gradle APK) in parallel, then `publish-release` publishes **both assets atomically in a single GitHub Release** so desktop auto-update never sees a half-published release.

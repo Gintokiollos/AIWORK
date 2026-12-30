@@ -38,12 +38,15 @@ the architecture, pitfalls, test commands, and release rules.
 4. **Plain-language end-user UI**: Never expose MQTT/Broker/Port/stack traces to end users.
 5. **Clickable local paths in AI replies**: Render paths via `linkify_local_paths_markdown()` and handle clicks with `open_local_or_web_link()`.
 6. **Never block the Qt main thread**: Run ALL network, LLM, web-fetching, CCTV, and FFmpeg work via `run_in_background()` and propagate `cancel_check` before any LLM call so cancelling stops token spend.
+7. **`DropFileListWidget` API**: Always read files via `get_file_paths()` (never `get_files()`), and coerce `files_changed` items with `Path(...)` because the signal emits `list[str]`.
+8. **Python 3.11 f-string rule**: Never place backslashes inside f-string `{...}` expressions (e.g. use `" ".join(s.split())` instead of `s.replace("\n", " ")`).
 
 ### Security & Stability
 1. **Secrets**: Encrypt API keys, CCTV passwords, and MQTT secrets via `core/secret_store.py` (Windows DPAPI). Never store plaintext passwords in SQLite or commit `.env`.
-2. **URL & HTTP safety**: Validate every external URL with `is_safe_http_url()`, percent-encode non-ASCII paths (Chinese government URLs), handle `gzip` responses, and validate final redirected URLs.
+2. **URL & HTTP safety**: Validate every external URL with `is_safe_http_url()`, percent-encode non-ASCII paths (Chinese government URLs), handle `gzip` responses, validate final redirected URLs, enforce strict target-site domain filtering (`_matches_target_sites`), and never emit Google Sorry or unresolved Google News wrapper URLs.
 3. **Exports**: Sanitize CSV/Excel outputs against formula injection (`=`, `+`, `-`, `@`) and strip illegal XML control chars with `clean_xml_text()`.
 4. **`.env` encoding**: Keep `utf-8-sig -> utf-8 -> cp950 -> gbk -> replace` fallback in `core/config.py` so Traditional Chinese Windows `.env` files never crash startup or updates.
+5. **KB Role & Cost Guardrails**: Home AI Butler must query `KnowledgeBaseService` with `user_role="public"` and `max_hops=1` (skipping KB on pure operational queries) to prevent private HR/salary leakage and extra LLM round-trips. Cloud video generation defaults to 16-divisible `480p` (`480x848` / `848x480`) and single-shot mode to minimize token cost.
 
 ### Engineering Style
 - Prefer the smallest, cleanest fix that fully solves the task; avoid speculative abstractions.

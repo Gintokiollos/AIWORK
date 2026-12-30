@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="assets/brand_icon.png" type="image/png">
-<title>三三德久 中小企 AI 工作台 — 完整圖文使用教學（v1.0.27）</title>
+<title>三三德久 中小企 AI 工作台 — 完整圖文使用教學（v1.1.0）</title>
 <style>
   :root {
     --navy:#1A2E1A; --blue:#5D9600; --teal:#15803D; --red:#E11D48; --amber:#D97706;
@@ -132,7 +132,7 @@
   <div class="brand">
     <img src="assets/brand_icon.png" alt="三三德久 TRIO TECH.AI" style="height:28px;vertical-align:middle;margin-right:8px;">
     <h1 style="display:inline;vertical-align:middle;">三三德久 TRIO TECH.AI</h1>
-    <div class="ver">中小企 AI 工作台 · v1.0.27</div>
+    <div class="ver">中小企 AI 工作台 · v1.1.0</div>
   </div>
   <div class="search-wrap">
     <input type="text" id="docSearch" placeholder="搜尋功能（如：報價、.doc、藍卡、QR Code）…" oninput="filterSections()">
@@ -191,7 +191,7 @@
     <section class="doc-sec" id="quickstart">
       <span class="sec-badge">第 1 章 · 新手必看</span>
       <h2>快速上手：先設定公司 API Key，3 分鐘開工</h2>
-      <p class="lead">免安裝 Python、免輸入指令！解壓 <code>AIWORK-Windows-v1.0.27.zip</code> 後雙擊 <code>AIWORK.exe</code>，點右上角「<strong>快速設定</strong>」30 秒即可開工。</p>
+      <p class="lead">免安裝 Python、免輸入指令！解壓 <code>AIWORK-Windows-v1.1.0.zip</code> 後雙擊 <code>AIWORK.exe</code>，點右上角「<strong>快速設定</strong>」30 秒即可開工。</p>
       <div class="tip">
         🔑 <strong>最推薦：用「30 秒快速設定精靈」一次搞定</strong><br>
         1. 點右上角綠色「<strong>快速設定</strong>」（旁有「<strong>購買 Token</strong>」按鈕直連 <a href="https://router.gpufree.cn/" target="_blank">router.gpufree.cn</a>）。<br>
@@ -225,7 +225,7 @@
       <ol class="big-steps">
         <li><strong>① 輸入想找的內容</strong>：例如「皇朝大廈清潔報價和漂白水庫存」，可自由勾選要搜「本機文件」、「系統業務資料」或「外網公開資訊」。</li>
         <li><strong>② 可指定任意本機資料夾</strong>：點「選擇本機搜尋資料夾…」即可把電腦內任何專案資料夾（含子資料夾）納入搜尋範圍。</li>
-        <li><strong>③ 雙擊結果直達原檔或網頁</strong>：上方給出 AI 智慧歸納回答，下方清單雙擊任一筆直接開啟本機原檔或瀏覽器連結。</li>
+        <li><strong>③ 雙擊結果直達原檔或網頁（支援 AI 自主二跳追查）</strong>：AI 查完首輪後若發現檔案內提及相關品項、型號或子文件，會自動再深入追查一次並以清爽編號清單搭配可點擊短超連結呈現；下方清單雙擊任一筆直接開啟本機原檔或瀏覽器連結。</li>
       </ol>
     </section>
 
@@ -256,7 +256,7 @@
       <p class="lead">免煩瑣設定！直接把舊報價單範本、價目表、客戶詢價或手冊拖進上方綠色虛線框，AI 自動辨識分類並<strong>乾淨覆蓋舊檔</strong>，Python 程式 100% 確定性精算套版！</p>
       <img class="shot" src="assets/gif_01_quote.gif" alt="實操動圖：報價萬能手頭資料投放區自動辨識價目表、範本與客戶詢價並精算">
       <ol class="big-steps">
-        <li><strong>① 一鍵投入任意手頭資料</strong>：把公司舊報價單、價目表、客戶詢價檔直接拖入綠色虛線框（或點「一鍵投入手頭資料…」），AI 自動分流套用並覆蓋舊版。</li>
+        <li><strong>① 一鍵投入任意手頭資料（自動略過無關檔）</strong>：把整個資料夾的舊報價單、價目表、客戶詢價檔直接拖入綠色虛線框（或點「一鍵投入手頭資料…」），AI 只自動抓取價目表／範本／詢價單並乾淨覆蓋舊版，公司簡介、產品型錄、舊發票會自動靜默略過。</li>
         <li><strong>② 核對明細與折扣</strong>：中間表格自動列出匹配品項、單價、折扣與含稅小計；若價目表找不到該品項，會以<strong>紅底標示</strong>提醒人工處理。</li>
         <li><strong>③ 按「依範本匯出報價單」</strong>：1 秒產出保留貴司 Logo、條款與回簽欄的 Word 報價單草稿。</li>
         <li><strong>④ 按「⋯ 更多」</strong>：亦可手動管理價目表、查看歷史報價，或一鍵產出「客戶 AI 方案建議書」。</li>
@@ -327,7 +327,7 @@
           <p>紅底＝已過期、黃底＝即將到期，現場人員隨時掌握 60 天內需續期的安全證照。</p>
         </div>
       </div>
-      <div class="tip">📱 <strong>安裝成獨立手機 App：</strong>Android 手機可直接至 <a href="https://github.com/Gintokiollos/AIWORK/releases" target="_blank">GitHub Releases</a> 下載安裝專屬 <code>AIWORK-Mobile-v1.0.27.apk</code>（支援鏡頭掃碼與多張拍照上傳）；iPhone 用 Safari 點「分享 → 加入主畫面」即可在桌面產生獨立 App 圖示！</div>
+      <div class="tip">📱 <strong>安裝成獨立手機 App：</strong>Android 手機可直接至 <a href="https://github.com/Gintokiollos/AIWORK/releases" target="_blank">GitHub Releases</a> 下載安裝專屬 <code>AIWORK-Mobile-v1.1.0.apk</code>（支援鏡頭掃碼與多張拍照上傳）；iPhone 用 Safari 點「分享 → 加入主畫面」即可在桌面產生獨立 App 圖示！</div>
     </section>
 
     <!-- 5B. Field Dispatch (STEP 2 -> STEP 3 -> STEP 4) -->
@@ -352,7 +352,7 @@
       <img class="shot" src="assets/gif_06_inventory.gif" alt="實操動圖：清潔物資對話框自動入庫、匯入照片並同步寫入 CSV">
       <ol class="big-steps">
         <li><strong>① 點範例句型或直接打字</strong>：對話框下方提供「<code>+ 進貨入庫</code> / <code>- 現場領用</code> / <code>盤點餘量</code>」一鍵句型範例，看一眼就會輸入。</li>
-        <li><strong>② 按「AI 自動入庫並更新 CSV」</strong>：系統自動拆解品名、數量、單位與動作，即時更新庫存明細與低庫存紅字預警。</li>
+        <li><strong>② 按「AI 自動入庫並更新 CSV」</strong>：系統自動拆解品名、數量、單位與動作，即時更新庫存明細與低庫存紅字預警；<strong>若某品項尚未建檔、庫存為 0 或餘量不足，系統會自動阻擋領用出庫</strong>，防止誤扣負庫存。</li>
         <li><strong>③ 永久留檔與開啟即時 CSV</strong>：資料永久保存於 <code>data/workbench.db</code> 與 <code>data/inventory/cleaning_inventory.csv</code>，重啟不會清空；點「開啟即時 CSV 檔案」即可用 Excel 直接檢視交帳。</li>
       </ol>
     </section>
@@ -379,7 +379,7 @@
       <ol class="big-steps">
         <li><strong>① 新增或匯入員工</strong>：按「新增員工」填入底薪、僱傭類型（全職／外僱藍卡／合約）與各類證照到期日；或點「⋯ 更多」直接匯入/匯出員工 CSV。</li>
         <li><strong>② 右側 30 日證照到期預警</strong>：自動監控<strong>職安卡（平安卡）</strong>、<strong>外僱藍卡</strong>與<strong>專業牌照（電工牌／高空證等）</strong>，已過期亮紅底、30 天內亮黃底。</li>
-        <li><strong>③ 上方 4 大分頁一鍵切換</strong>：員工名冊、請假審批、月度薪資試算、AI 招聘與履歷篩選。</li>
+        <li><strong>③ 上方 4 大分頁一鍵切換（全操作留存工作紀錄）</strong>：員工名冊、請假審批、月度薪資試算、AI 招聘與履歷篩選；所有新增、匯出入、審批、算薪、生成 JD 與篩選履歷皆自動寫入「歷史工作紀錄」備查。</li>
       </ol>
       <h3>4 大分頁細項說明</h3>
       <div class="feat-grid">
@@ -397,7 +397,7 @@
       <p class="lead">批次掃描幾百張工地照片、PDF 工程藍圖與 CAD 平面圖，自動清點異常與點位，並支援前後版本差異比對。</p>
       <img class="shot" src="assets/gif_03_inspect.gif" alt="實操動圖：工程巡查匯入實景照片並啟動批次分析">
       <ol class="big-steps">
-        <li><strong>① 拖曳匯入圖檔</strong>：把現場照片（JPG/PNG/WEBP/TIFF）、PDF 工程圖或 CAD (<code>.dxf</code>) 直接拖進左側虛線框。</li>
+        <li><strong>① 拖曳匯入圖檔（即時縮圖預覽）</strong>：把現場照片（JPG/PNG/WEBP/TIFF）、PDF 工程圖或 CAD (<code>.dxf</code>) 直接拖進左側清單，<strong>拖入或點選任一檔案時左側下方立即顯示大張縮圖預覽</strong>，確認沒放錯圖再開始分析。</li>
         <li><strong>② 選擇模式與檢查重點</strong>：可切換「特徵初篩」「物業巡查」「工程圖審查」，輸入想查的目標（如滲漏水、設備告警、空調感測器點位）。</li>
         <li><strong>③ 按「開始批次分析」</strong>：篩完後可按上方「顯示預覽覆核」檢視大圖並人工確認「命中／未命中」，最後按「匯出圖文報告」產出客戶版報告與內部整改表。</li>
       </ol>
@@ -420,13 +420,13 @@
       <ol class="big-steps">
         <li><strong>① 讀入整個資料夾</strong>：點「選擇資料夾並自動讀入…」，系統會自動遞迴掃描子資料夾內所有 <code>.doc</code> / <code>.docx</code> / <code>.xlsx</code> / <code>.pdf</code> / <code>.csv</code> / <code>.txt</code> / <code>.md</code> 文件（自動略過暫存鎖定檔 <code>~$</code>）。</li>
         <li><strong>② 白話打字提問</strong>：直接在上方輸入問題（例如「某型號交期幾天？差旅報銷規定？」）。</li>
-        <li><strong>③ 按「查詢知識庫」</strong>：中間給出精準回答，點右側「顯示回答來源」可對照原文段落；文件沒寫的內容會明確拒答，絕不編造。</li>
+        <li><strong>③ 按「查詢知識庫」（AI 兩段式深度檢索）</strong>：AI 會先檢視完整檔案目錄挑出相關文件，若發現文件中提及關聯型號或資料還會自動發起第二輪追查，最後以分層標題＋條列 Markdown 呈現精準回答；點右側「顯示回答來源」可對照原文段落，無依據時明確拒答絕不編造。</li>
       </ol>
       <h3>細項功能全解析</h3>
       <div class="feat-grid">
         <div class="feat-box"><h4>一鍵打包交接知識庫（.zip）</h4><p>老員工點「匯出知識包」可將全部文件與索引打包成單一 <code>.zip</code>，新人或同事點「匯入知識包」立刻擁有完整公司知識庫。</p></div>
         <div class="feat-box"><h4>舊版 .doc 全面無縫支援</h4><p>全系統（文檔歸檔、知識庫、報價價目表、報價單範本、HR 履歷篩選）皆支援舊版 <code>.doc</code>：自動辨識 RTF/HTML 偽 .doc、呼叫本機 Word/WPS/LibreOffice 無損轉檔，無 Office 時亦內建純 Python 容錯解析。</p></div>
-        <div class="feat-box"><h4>文檔拆解自動歸檔</h4><p>在「文檔歸檔」模組拖入大批雜亂文件，系統自動辨識歸屬公司與日期、智慧重命名分類歸檔，並整理待辦事項清單。</p></div>
+        <div class="feat-box"><h4>文檔拆解與指定路徑歸檔</h4><p>在「文檔歸檔」拖入大批雜亂文件，直接下指令「原地新建一個測試資料夾把檔案移進去」或指定實際路徑（如 <code>在 D:\work\AI 新建一個資料夾並移進去</code>），系統即自動建夾並安全搬移歸檔。</p></div>
       </div>
     </section>
 
@@ -440,8 +440,8 @@
       <img class="shot" src="assets/gif_14_task_log.gif" alt="實操動圖：歷史工作紀錄重新整理與追蹤產出檔案">
       <div class="feat-grid">
         <div class="feat-box">
-          <h4>🎬 AI 腳本短片剪輯</h4>
-          <p>支援兩種玩法：① 輸入主題由 AI 規劃分鏡腳本並呼叫影片生成模型產出短片；② 匯入公司長影片或從「標書情報」送入的公開視頻，由 AI 挑出業務精華片段，透過內建 <code>FFmpeg</code> 本機一鍵剪輯成短片。</p>
+          <h4>🎬 AI 腳本短片剪輯（新增 480p 省費清晰度）</h4>
+          <p>支援兩種玩法：① 輸入主題由 AI 規劃分鏡腳本並呼叫影片生成模型產出短片——<strong>支援清晰度選擇（預設 <code>480p 省費</code>，較 720p 省約 55% API 費用，可按需切 <code>720p</code>／<code>1080p</code>，且預設單鏡頭生成）</strong>；② 匯入公司長影片或從「標書情報」送入的公開視頻，由 AI 挑出業務精華片段，透過內建 <code>FFmpeg</code> 本機一鍵免費剪輯成短片。</p>
         </div>
         <div class="feat-box">
           <h4>🕒 歷史工作紀錄</h4>
