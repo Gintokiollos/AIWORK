@@ -442,7 +442,7 @@ class KnowledgeBaseView(BaseModuleView):
             mode_zh = "內建全文搜尋"
         self.meta_label.setText(f"搜尋方式：{mode_zh} ｜ 判定：{flag}")
         self.answer_browser.document().setDefaultStyleSheet(
-            "body { line-height: 1.65; } li { margin-bottom: 6px; }"
+            "body { line-height: 1.65; } h3 { color: #3F6212; margin-top: 10px; margin-bottom: 4px; } li { margin-bottom: 4px; }"
         )
         self.answer_browser.setMarkdown(ans.answer)
         self.cite_table.setRowCount(len(ans.citations))
