@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import os
 import warnings
 
 from PySide6.QtWidgets import (
@@ -27,6 +28,7 @@ from PySide6.QtWidgets import (
 from core.autostart import is_autostart_enabled, set_autostart_enabled
 from core.config import ALL_TOGGLEABLE_MODULES, AppConfig, INDUSTRY_PROFILES
 from core.llm_adapter import LLMAdapter, PRESET_MODEL_CATALOG, categorize_model_ids
+from core.mqtt_sync import check_bind_code_availability, generate_unique_bind_code
 from ui.workers import TaskWorker
 
 # Keep detached slow probe threads alive until their finished signal fires
@@ -110,10 +112,37 @@ class SettingsDialog(QDialog):
         self.autostart_check.setChecked(config.auto_start_on_boot or is_autostart_enabled())
 
         self.bind_code_edit = QLineEdit(config.company_bind_code)
-        self.bind_code_edit.setPlaceholderText("例如：CLEAN88 或 ENG2026（員工手機端輸入此碼即自動切換公司排版）")
+        self.bind_code_edit.setPlaceholderText("例如：CLEAN88 或 ENG2026（不可與其他公司重複）")
+        self._initial_bind_code = (config.company_bind_code or "AIWORK88").strip().upper()
+        self._verified_available_code = ""
+        self.bind_code_edit.textChanged.connect(self._on_bind_code_edited)
+
+        self.btn_check_bind_code = QPushButton("檢查重複")
+        self.btn_check_bind_code.clicked.connect(self._on_check_bind_code)
+        self.btn_gen_bind_code = QPushButton("隨機產生")
+        self.btn_gen_bind_code.clicked.connect(self._on_generate_bind_code)
+
+        bind_row = QHBoxLayout()
+        bind_row.setContentsMargins(0, 0, 0, 0)
+        bind_row.setSpacing(6)
+        bind_row.addWidget(self.bind_code_edit, 1)
+        bind_row.addWidget(self.btn_check_bind_code)
+        bind_row.addWidget(self.btn_gen_bind_code)
+
+        self.bind_code_status_lbl = QLabel("")
+        self.bind_code_status_lbl.setWordWrap(True)
+        self.bind_code_status_lbl.setStyleSheet("color: #64748B; font-size: 9pt;")
+        self.bind_code_status_lbl.setVisible(False)
+
+        bind_wrap = QWidget()
+        bind_wrap_lay = QVBoxLayout(bind_wrap)
+        bind_wrap_lay.setContentsMargins(0, 0, 0, 0)
+        bind_wrap_lay.setSpacing(4)
+        bind_wrap_lay.addLayout(bind_row)
+        bind_wrap_lay.addWidget(self.bind_code_status_lbl)
 
         comp_form.addRow("公司抬頭名稱：", self.company_edit)
-        comp_form.addRow("手機端公司綁定碼：", self.bind_code_edit)
+        comp_form.addRow("手機端公司綁定碼：", bind_wrap)
         comp_form.addRow("報價單預設幣別：", self.currency_combo)
         comp_form.addRow("報價單預設稅率：", self.tax_spin)
         comp_form.addRow("外網搜尋權限：", self.web_search_check)
@@ -498,8 +527,70 @@ class SettingsDialog(QDialog):
         self._cleanup_probe_worker()
         super().closeEvent(event)
 
-    def _on_save(self) -> None:
+    def _on_bind_code_edited(self, _txt: str) -> None:
+        self._verified_available_code = ""
+        self.bind_code_status_lbl.setVisible(False)
+
+    def _on_generate_bind_code(self) -> None:
+        self.bind_code_edit.setText(generate_unique_bind_code("CO"))
+        self.bind_code_status_lbl.setText("已產生專屬隨機綁定碼，建議點「檢查重複」或直接儲存。")
+        self.bind_code_status_lbl.setStyleSheet("color: #4D7C0F; font-size: 9pt;")
+        self.bind_code_status_lbl.setVisible(True)
+
+    def _on_check_bind_code(self, save_after: bool = False) -> None:
+        if self._probe_worker and self._probe_worker.isRunning():
+            return
+        code = self.bind_code_edit.text().strip().upper() or "AIWORK88"
+        probe = AppConfig()
+        self._apply_to_config(probe)
+        probe.company_instance_id = self._config.ensure_company_instance_id()
+        self.btn_check_bind_code.setEnabled(False)
+        self.btn_check_bind_code.setText("檢查中…")
+        self.bind_code_status_lbl.setText(f"正在向雲端確認綁定碼「{code}」是否已被其他公司使用…")
+        self.bind_code_status_lbl.setStyleSheet("color: #475569; font-size: 9pt;")
+        self.bind_code_status_lbl.setVisible(True)
+        worker = TaskWorker(check_bind_code_availability, code, probe, pass_callbacks=False)
+        self._probe_worker = worker
+        worker.finished_ok.connect(lambda res: self._on_bind_code_checked(code, res, save_after=save_after))
+        worker.failed.connect(lambda err: self._on_bind_code_checked(code, (True, str(err), False), save_after=save_after))
+        worker.start()
+
+    def _on_bind_code_checked(self, code: str, result: tuple[bool, str, bool], save_after: bool = False) -> None:
+        if self._closing:
+            return
+        self.btn_check_bind_code.setEnabled(True)
+        self.btn_check_bind_code.setText("檢查重複")
+        available, msg, verified = result
+        self.bind_code_status_lbl.setText(msg)
+        self.bind_code_status_lbl.setStyleSheet(
+            "color: #15803D; font-size: 9pt; font-weight: 600;"
+            if available
+            else "color: #DC2626; font-size: 9pt; font-weight: 600;"
+        )
+        self.bind_code_status_lbl.setVisible(True)
+        if available and verified:
+            self._verified_available_code = code
+        if not available:
+            QMessageBox.warning(self, "綁定碼已被其他公司佔用", msg)
+            return
+        if save_after:
+            self._commit_save()
+
+    def _commit_save(self) -> None:
         self._apply_to_config(self._config)
         self._config.save_to_env()
         set_autostart_enabled(self._config.auto_start_on_boot, minimized=True)
         self.accept()
+
+    def _on_save(self) -> None:
+        new_code = self.bind_code_edit.text().strip().upper() or "AIWORK88"
+        need_online_check = (
+            new_code != self._initial_bind_code
+            and new_code != self._verified_available_code
+            and str(self.mode_combo.currentData() or "auto").strip().lower() != "mock"
+            and not os.environ.get("PYTEST_CURRENT_TEST")
+        )
+        if need_online_check:
+            self._on_check_bind_code(save_after=True)
+            return
+        self._commit_save()

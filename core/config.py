@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -100,6 +101,7 @@ class AppConfig:
     industry_profile: str = "full"
     enabled_modules: str = ""  # comma-separated module keys for custom profile
     company_bind_code: str = "AIWORK88"  # short code for employee mobile MQTT binding
+    company_instance_id: str = ""  # unique owner ID preventing duplicate bind codes across companies
     mqtt_broker_host: str = ""  # e.g. s6c2e6c2.aka.ap-southeast-1.emqxsl.com
     mqtt_broker_port: int = 8883
     mqtt_ws_port: int = 8084
@@ -116,6 +118,14 @@ class AppConfig:
     @property
     def is_mqtt_configured(self) -> bool:
         return bool((self.company_bind_code or "AIWORK88").strip())
+
+    def ensure_company_instance_id(self) -> str:
+        """Return a stable unique installation owner ID, generating one on first use."""
+        cur = (self.company_instance_id or "").strip()
+        if not cur:
+            cur = uuid.uuid4().hex[:16]
+            self.company_instance_id = cur
+        return cur
 
     def is_idle_expired(self, max_idle_days: int = DEFAULT_IDLE_REAUTH_DAYS, now: Optional[datetime] = None) -> bool:
         """Return True only when the app has been untouched for longer than max_idle_days."""
@@ -266,6 +276,7 @@ class AppConfig:
             industry_profile=get("INDUSTRY_PROFILE", "full").strip().lower() or "full",
             enabled_modules=get("ENABLED_MODULES", ""),
             company_bind_code=get("COMPANY_BIND_CODE", "AIWORK88").strip().upper() or "AIWORK88",
+            company_instance_id=get("COMPANY_INSTANCE_ID", "").strip(),
             mqtt_broker_host=get("MQTT_BROKER_HOST", ""),
             mqtt_broker_port=get_int("MQTT_BROKER_PORT", 8883, min_val=1, max_val=65535),
             mqtt_ws_port=get_int("MQTT_WS_PORT", 8084, min_val=1, max_val=65535),
@@ -334,6 +345,7 @@ class AppConfig:
             "INDUSTRY_PROFILE": str(self.industry_profile or "full").replace("\r", "").replace("\n", "").strip(),
             "ENABLED_MODULES": str(self.enabled_modules or "").replace("\r", "").replace("\n", "").strip(),
             "COMPANY_BIND_CODE": str(self.company_bind_code or "AIWORK88").replace("\r", "").replace("\n", "").strip().upper(),
+            "COMPANY_INSTANCE_ID": self.ensure_company_instance_id(),
             "MQTT_BROKER_HOST": str(self.mqtt_broker_host or "").replace("\r", "").replace("\n", "").strip(),
             "MQTT_BROKER_PORT": str(self.mqtt_broker_port),
             "MQTT_WS_PORT": str(self.mqtt_ws_port),

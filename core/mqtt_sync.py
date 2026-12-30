@@ -20,6 +20,7 @@ import base64
 import io
 import json
 import math
+import secrets
 import ssl
 import threading
 import uuid
@@ -109,12 +110,135 @@ def build_mobile_profile_payload(config: AppConfig) -> dict[str, Any]:
     prof_label = INDUSTRY_PROFILES.get(prof, INDUSTRY_PROFILES["full"])[0].split("（")[0]
     return {
         "ok": True,
+        "owner_id": config.ensure_company_instance_id(),
         "company_name": config.company_name,
         "industry_profile": prof,
         "industry_label": prof_label,
         "enabled_modules": enabled,
         "theme": theme,
     }
+
+
+_BIND_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def generate_unique_bind_code(prefix: str = "CO") -> str:
+    """Generate an unambiguous 8-char uppercase company bind code (e.g. CO7K9M2P)."""
+    clean_prefix = "".join(ch for ch in (prefix or "CO").upper() if ch.isalnum())[:3] or "CO"
+    rand_len = max(5, 8 - len(clean_prefix))
+    return clean_prefix + "".join(secrets.choice(_BIND_CODE_ALPHABET) for _ in range(rand_len))
+
+
+def is_bind_code_claimed_by_other(payload_bytes: bytes, my_owner_id: str) -> tuple[bool, str]:
+    """Check whether a retained MQTT owner/profile payload belongs to a different company.
+
+    Returns (is_conflict, other_company_name).
+    """
+    if not payload_bytes:
+        return False, ""
+    try:
+        data = json.loads(payload_bytes.decode("utf-8"))
+        if not isinstance(data, dict):
+            return False, ""
+    except Exception:
+        return False, ""
+
+    remote_owner = str(data.get("owner_id") or "").strip()
+    remote_company = str(data.get("company_name") or "").strip()
+    my_id = (my_owner_id or "").strip()
+
+    if remote_owner:
+        if my_id and remote_owner == my_id:
+            return False, ""
+        return True, remote_company or "其他公司"
+
+    # Legacy retained profile published before owner_id existed: treat non-empty company as occupied
+    if remote_company:
+        return True, remote_company
+    return False, ""
+
+
+def check_bind_code_availability(
+    code: str,
+    config: AppConfig,
+    timeout_seconds: float = 3.5,
+    listen_seconds: float = 1.2,
+) -> tuple[bool, str, bool]:
+    """Probe the MQTT broker to check if another company already owns `code`.
+
+    Returns (available, message, verified_online).
+    """
+    norm = _normalize_bind_code(code)
+    my_owner_id = config.ensure_company_instance_id()
+    probe_cfg = AppConfig(
+        company_bind_code=norm,
+        company_instance_id=my_owner_id,
+        company_name=config.company_name,
+        mqtt_broker_host=config.mqtt_broker_host,
+        mqtt_broker_port=config.mqtt_broker_port,
+        mqtt_ws_port=config.mqtt_ws_port,
+        mqtt_username=config.mqtt_username,
+        mqtt_password=config.mqtt_password,
+    )
+    helper = MqttSyncClient(db=None, config=probe_cfg)
+    prefix = compute_topic_prefix(norm)
+    host = helper.effective_host
+    port = helper.effective_port
+
+    try:
+        client = helper._create_paho_client("aiwork-codecheck")
+        connected = threading.Event()
+        subbed = threading.Event()
+        conflict_evt = threading.Event()
+        state: dict[str, Any] = {"conn_ok": False, "conflict_name": ""}
+
+        def _on_connect(cl, _ud, _flags, reason_code, _props=None):
+            if getattr(reason_code, "is_failure", False) or str(reason_code) not in ("Success", "0"):
+                state["conn_ok"] = False
+                connected.set()
+                return
+            state["conn_ok"] = True
+            cl.subscribe([(f"{prefix}/owner", 1), (f"{prefix}/profile", 1)])
+            connected.set()
+
+        def _on_subscribe(_cl, _ud, _mid, _reason_codes, _props=None):
+            subbed.set()
+
+        def _on_message(_cl, _ud, msg):
+            is_other, other_name = is_bind_code_claimed_by_other(msg.payload, my_owner_id)
+            if is_other:
+                state["conflict_name"] = other_name
+                conflict_evt.set()
+
+        client.on_connect = _on_connect
+        client.on_subscribe = _on_subscribe
+        client.on_message = _on_message
+        client.connect(host, port, keepalive=15)
+        client.loop_start()
+        try:
+            if not connected.wait(timeout_seconds) or not state["conn_ok"]:
+                return True, "目前無法連線至雲端伺服器檢查重複碼，啟動手機同步時將自動複核。", False
+            subbed.wait(1.5)
+            conflict_evt.wait(listen_seconds)
+        finally:
+            try:
+                client.loop_stop()
+            except Exception:
+                pass
+            try:
+                client.disconnect()
+            except Exception:
+                pass
+
+        if state["conflict_name"]:
+            return (
+                False,
+                f"綁定碼「{norm}」已被其他公司（{state['conflict_name']}）佔用，不可重複使用！請更換其他綁定碼或點擊「隨機產生」。",
+                True,
+            )
+        return True, f"綁定碼「{norm}」可使用（尚無其他公司佔用）。", True
+    except Exception:
+        return True, "目前無法連線至雲端伺服器檢查重複碼，啟動手機同步時將自動複核。", False
 
 
 def _normalize_bind_code(code: str) -> str:
@@ -281,18 +405,24 @@ class MqttSyncClient:
         except Exception as exc:
             return False, f"無法連線至 MQTT Broker：{exc}"
 
-    def start(self, timeout_seconds: float = 10.0) -> tuple[bool, str]:
+    def start(self, timeout_seconds: float = 10.0, check_duplicate: bool = True) -> tuple[bool, str]:
         with self._lock:
             if self._connected and self._client is not None:
                 return True, f"雲端手機同步運行中（綁定碼：{_normalize_bind_code(self.config.company_bind_code)}）"
 
         host = self.effective_host
         port = self.effective_port
+        norm_code = _normalize_bind_code(self.config.company_bind_code)
+        my_owner_id = self.config.ensure_company_instance_id()
 
         try:
             client = self._create_paho_client("aiwork-pc")
             ready = threading.Event()
+            subbed_owner = threading.Event()
+            conflict_evt = threading.Event()
             conn_err = {"msg": ""}
+            conflict_state = {"name": ""}
+            claiming_phase = {"active": bool(check_duplicate)}
 
             def _on_connect(cl, _ud, _flags, reason_code, _props=None):
                 if getattr(reason_code, "is_failure", False) or str(reason_code) not in ("Success", "0"):
@@ -304,30 +434,39 @@ class MqttSyncClient:
                 prefix = self.topic_prefix
                 self._subscribed_prefix = prefix
                 self._connected_host = host
-                cl.subscribe([
-                    (f"{prefix}/up/checkin", 1),
-                    (f"{prefix}/up/field_report", 1),
-                    (f"{prefix}/up/leave", 1),
-                ])
+                if claiming_phase["active"]:
+                    cl.subscribe([(f"{prefix}/owner", 1), (f"{prefix}/profile", 1)])
+                else:
+                    cl.subscribe([
+                        (f"{prefix}/up/checkin", 1),
+                        (f"{prefix}/up/field_report", 1),
+                        (f"{prefix}/up/leave", 1),
+                    ])
                 ready.set()
-                if self.on_status_changed:
-                    try:
-                        self.on_status_changed(True, f"MQTT 跨網已連線（{host}）")
-                    except Exception:
-                        pass
+
+            def _on_subscribe(_cl, _ud, _mid, _reason_codes, _props=None):
+                subbed_owner.set()
 
             def _on_disconnect(_cl, _ud, _flags, _rc, _props=None):
                 self._connected = False
-                if self.on_status_changed:
+                if self.on_status_changed and not claiming_phase["active"]:
                     try:
                         self.on_status_changed(False, "MQTT 跨網已斷線")
                     except Exception:
                         pass
 
             def _on_message(_cl, _ud, msg):
+                if msg.topic.endswith("/owner") or msg.topic.endswith("/profile"):
+                    if claiming_phase["active"]:
+                        is_other, other_name = is_bind_code_claimed_by_other(msg.payload, my_owner_id)
+                        if is_other:
+                            conflict_state["name"] = other_name
+                            conflict_evt.set()
+                    return
                 self.handle_incoming_message(msg.topic, msg.payload)
 
             client.on_connect = _on_connect
+            client.on_subscribe = _on_subscribe
             client.on_disconnect = _on_disconnect
             client.on_message = _on_message
             client.connect(host, port, keepalive=45)
@@ -340,8 +479,54 @@ class MqttSyncClient:
                 client.loop_stop()
                 return False, conn_err["msg"] or "MQTT 連線失敗。"
 
+            if check_duplicate:
+                subbed_owner.wait(1.5)
+                conflict_evt.wait(1.2)
+                claiming_phase["active"] = False
+                if conflict_state["name"]:
+                    self._connected = False
+                    try:
+                        client.loop_stop()
+                        client.disconnect()
+                    except Exception:
+                        pass
+                    msg = (
+                        f"綁定碼「{norm_code}」已被其他公司（{conflict_state['name']}）佔用，"
+                        "已自動阻擋連線！請至「系統設定」更換專屬綁定碼或點擊「隨機產生」。"
+                    )
+                    if self.on_status_changed:
+                        try:
+                            self.on_status_changed(False, msg)
+                        except Exception:
+                            pass
+                    return False, msg
+                # Claim verified: unsubscribe owner/profile echo and subscribe to uplink channels
+                prefix = self.topic_prefix
+                client.unsubscribe([f"{prefix}/owner", f"{prefix}/profile"])
+                client.subscribe([
+                    (f"{prefix}/up/checkin", 1),
+                    (f"{prefix}/up/field_report", 1),
+                    (f"{prefix}/up/leave", 1),
+                ])
+
             with self._lock:
                 self._client = client
+            if self.on_status_changed:
+                try:
+                    self.on_status_changed(True, f"MQTT 跨網已連線（{host}）")
+                except Exception:
+                    pass
+            # Persist our unique owner claim on the broker so no other company can hijack this bind code
+            self._publish_json(
+                "owner",
+                {
+                    "owner_id": my_owner_id,
+                    "company_name": self.config.company_name,
+                    "bind_code": norm_code,
+                    "claimed_at": datetime.now().isoformat(timespec="seconds"),
+                },
+                retain=True,
+            )
             self.publish_all_state()
             return True, f"已連線 EMQX MQTT（{host}:{port}），員工 4G/5G 手機可即時同步！"
         except Exception as exc:
