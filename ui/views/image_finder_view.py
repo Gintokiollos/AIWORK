@@ -247,7 +247,7 @@ class ImageFinderView(BaseModuleView):
         if show:
             self.splitter.setSizes([225, 565, 335])
 
-    def _on_input_files_changed(self, files: list[Path]) -> None:
+    def _on_input_files_changed(self, files: list) -> None:
         self.emit_count_summary(f"待篩選圖片：{len(files)} 張")
         if not files:
             self.input_preview_lbl.setPixmap(QPixmap())
@@ -261,16 +261,17 @@ class ImageFinderView(BaseModuleView):
         self._show_input_preview(files[target_row])
 
     def _on_input_file_selected(self, row: int) -> None:
-        files = self.img_list.get_files()
+        files = self.img_list.get_file_paths()
         if 0 <= row < len(files):
             self._show_input_preview(files[row])
 
-    def _show_input_preview(self, path: Path) -> None:
-        if not path.exists():
+    def _show_input_preview(self, path: Path | str) -> None:
+        p = Path(path)
+        if not p.exists():
             self.input_preview_lbl.setPixmap(QPixmap())
-            self.input_preview_lbl.setText(f"找不到檔案：{path.name}")
+            self.input_preview_lbl.setText(f"找不到檔案：{p.name}")
             return
-        pm = QPixmap(str(path))
+        pm = QPixmap(str(p))
         if not pm.isNull():
             scaled = pm.scaled(
                 max(180, self.input_preview_lbl.width() - 8),
@@ -279,10 +280,10 @@ class ImageFinderView(BaseModuleView):
                 Qt.TransformationMode.SmoothTransformation,
             )
             self.input_preview_lbl.setPixmap(scaled)
-            self.input_preview_lbl.setToolTip(f"{path.name}\n{path}")
+            self.input_preview_lbl.setToolTip(f"{p.name}\n{p}")
         else:
             self.input_preview_lbl.setPixmap(QPixmap())
-            self.input_preview_lbl.setText(f"已載入：{path.name}\n（{path.suffix.upper().lstrip('.')} 圖檔，分析時將自動轉圖）")
+            self.input_preview_lbl.setText(f"已載入：{p.name}\n（{p.suffix.upper().lstrip('.')} 圖檔，分析時將自動轉圖）")
 
     def _apply_table_widths(self, font_pt: int) -> None:
         scale = max(1.0, font_pt / 11.0)
