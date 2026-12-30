@@ -8,8 +8,11 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from types import SimpleNamespace
+
 from core.config import AppConfig
 from core.mqtt_sync import (
+    MqttSyncClient,
     build_mobile_profile_payload,
     generate_unique_bind_code,
     is_bind_code_claimed_by_other,
@@ -59,13 +62,66 @@ def test_is_bind_code_claimed_by_other_all_cases() -> None:
     other_payload = json.dumps({"owner_id": other_id, "company_name": "友商工程有限公司"}).encode("utf-8")
     assert is_bind_code_claimed_by_other(other_payload, my_id) == (True, "友商工程有限公司")
 
-    # Legacy retained profile without owner_id -> CONFLICT (safe default)
+    # Legacy retained profile without owner_id:
+    # - Different company name -> CONFLICT
     legacy_payload = json.dumps({"company_name": "舊版清潔公司", "ok": True}).encode("utf-8")
-    assert is_bind_code_claimed_by_other(legacy_payload, my_id) == (True, "舊版清潔公司")
+    assert is_bind_code_claimed_by_other(legacy_payload, my_id, "本公司") == (True, "舊版清潔公司")
+    # - Same company name upgrading from v1.0.26 -> ALLOWED (seamless reclaim)
+    assert is_bind_code_claimed_by_other(legacy_payload, my_id, "舊版清潔公司") == (False, "")
 
     # Empty / cleared retained payload -> Available
     assert is_bind_code_claimed_by_other(b"", my_id) == (False, "")
     assert is_bind_code_claimed_by_other(b"not-json", my_id) == (False, "")
+
+
+def test_mqtt_sync_start_blocks_duplicate_bind_code_without_publishing(monkeypatch: pytest.MonkeyPatch) -> None:
+    published: list[tuple[str, bytes]] = []
+    disconnected = {"called": False}
+
+    class FakePahoClient:
+        def __init__(self) -> None:
+            self.on_connect = None
+            self.on_subscribe = None
+            self.on_disconnect = None
+            self.on_message = None
+
+        def connect(self, _host, _port, keepalive=45):
+            pass
+
+        def loop_start(self):
+            if self.on_connect:
+                self.on_connect(self, None, None, "Success")
+
+        def subscribe(self, topics):
+            if self.on_subscribe:
+                self.on_subscribe(self, None, 1, [1])
+            # Broker delivers another company's retained owner claim
+            for t, _qos in topics:
+                if t.endswith("/owner") and self.on_message:
+                    payload = json.dumps({"owner_id": "other-company-9999", "company_name": "競品清潔公司"}).encode("utf-8")
+                    self.on_message(self, None, SimpleNamespace(topic=t, payload=payload))
+
+        def unsubscribe(self, _topics):
+            pass
+
+        def publish(self, topic, payload, qos=1, retain=False):
+            published.append((topic, payload))
+
+        def loop_stop(self):
+            pass
+
+        def disconnect(self):
+            disconnected["called"] = True
+
+    cfg = AppConfig(company_name="三三德久有限公司", company_bind_code="CLEAN88", company_instance_id="my-company-1111")
+    sync = MqttSyncClient(db=None, config=cfg)
+    monkeypatch.setattr(sync, "_create_paho_client", lambda *_a, **_kw: FakePahoClient())
+
+    ok, msg = sync.start(timeout_seconds=3.0, check_duplicate=True)
+    assert ok is False
+    assert "競品清潔公司" in msg
+    assert disconnected["called"] is True
+    assert published == []  # MUST NOT overwrite the other company's channel!
 
 
 def test_settings_dialog_bind_code_generator_and_conflict_blocks_save(

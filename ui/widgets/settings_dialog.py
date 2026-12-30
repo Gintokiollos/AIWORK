@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 from core.autostart import is_autostart_enabled, set_autostart_enabled
 from core.config import ALL_TOGGLEABLE_MODULES, AppConfig, INDUSTRY_PROFILES
 from core.llm_adapter import LLMAdapter, PRESET_MODEL_CATALOG, categorize_model_ids
-from core.mqtt_sync import check_bind_code_availability, generate_unique_bind_code
+from core.mqtt_sync import check_bind_code_availability, generate_unique_bind_code, normalize_bind_code
 from ui.workers import TaskWorker
 
 # Keep detached slow probe threads alive until their finished signal fires
@@ -113,12 +113,13 @@ class SettingsDialog(QDialog):
 
         self.bind_code_edit = QLineEdit(config.company_bind_code)
         self.bind_code_edit.setPlaceholderText("例如：CLEAN88 或 ENG2026（不可與其他公司重複）")
-        self._initial_bind_code = (config.company_bind_code or "AIWORK88").strip().upper()
+        self._initial_bind_code = normalize_bind_code(config.company_bind_code)
         self._verified_available_code = ""
+        self._pending_save_after_check = False
         self.bind_code_edit.textChanged.connect(self._on_bind_code_edited)
 
         self.btn_check_bind_code = QPushButton("檢查重複")
-        self.btn_check_bind_code.clicked.connect(self._on_check_bind_code)
+        self.btn_check_bind_code.clicked.connect(lambda _checked=False: self._on_check_bind_code(save_after=False))
         self.btn_gen_bind_code = QPushButton("隨機產生")
         self.btn_gen_bind_code.clicked.connect(self._on_generate_bind_code)
 
@@ -391,7 +392,7 @@ class SettingsDialog(QDialog):
         cfg.minimize_to_tray = self.tray_check.isChecked()
         cfg.auto_start_on_boot = self.autostart_check.isChecked()
         cfg.industry_profile = str(self.profile_combo.currentData() or "full")
-        cfg.company_bind_code = self.bind_code_edit.text().strip().upper() or "AIWORK88"
+        cfg.company_bind_code = normalize_bind_code(self.bind_code_edit.text())
         checked_mods = [k for k, cb in self.module_checks.items() if cb.isChecked()]
         if cfg.industry_profile == "custom" and not checked_mods:
             cfg.enabled_modules = "home"
@@ -538,9 +539,14 @@ class SettingsDialog(QDialog):
         self.bind_code_status_lbl.setVisible(True)
 
     def _on_check_bind_code(self, save_after: bool = False) -> None:
+        if save_after:
+            self._pending_save_after_check = True
         if self._probe_worker and self._probe_worker.isRunning():
             return
-        code = self.bind_code_edit.text().strip().upper() or "AIWORK88"
+        code = normalize_bind_code(self.bind_code_edit.text())
+        self.bind_code_edit.blockSignals(True)
+        self.bind_code_edit.setText(code)
+        self.bind_code_edit.blockSignals(False)
         probe = AppConfig()
         self._apply_to_config(probe)
         probe.company_instance_id = self._config.ensure_company_instance_id()
@@ -551,13 +557,15 @@ class SettingsDialog(QDialog):
         self.bind_code_status_lbl.setVisible(True)
         worker = TaskWorker(check_bind_code_availability, code, probe, pass_callbacks=False)
         self._probe_worker = worker
-        worker.finished_ok.connect(lambda res: self._on_bind_code_checked(code, res, save_after=save_after))
-        worker.failed.connect(lambda err: self._on_bind_code_checked(code, (True, str(err), False), save_after=save_after))
+        worker.finished_ok.connect(lambda res: self._on_bind_code_checked(code, res))
+        worker.failed.connect(lambda err: self._on_bind_code_checked(code, (True, str(err), False)))
         worker.start()
 
     def _on_bind_code_checked(self, code: str, result: tuple[bool, str, bool], save_after: bool = False) -> None:
         if self._closing:
             return
+        should_save = bool(save_after or self._pending_save_after_check)
+        self._pending_save_after_check = False
         self.btn_check_bind_code.setEnabled(True)
         self.btn_check_bind_code.setText("檢查重複")
         available, msg, verified = result
@@ -573,7 +581,7 @@ class SettingsDialog(QDialog):
         if not available:
             QMessageBox.warning(self, "綁定碼已被其他公司佔用", msg)
             return
-        if save_after:
+        if should_save:
             self._commit_save()
 
     def _commit_save(self) -> None:
@@ -583,7 +591,7 @@ class SettingsDialog(QDialog):
         self.accept()
 
     def _on_save(self) -> None:
-        new_code = self.bind_code_edit.text().strip().upper() or "AIWORK88"
+        new_code = normalize_bind_code(self.bind_code_edit.text())
         need_online_check = (
             new_code != self._initial_bind_code
             and new_code != self._verified_available_code

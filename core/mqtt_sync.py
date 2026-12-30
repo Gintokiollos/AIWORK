@@ -20,6 +20,7 @@ import base64
 import io
 import json
 import math
+import os
 import secrets
 import ssl
 import threading
@@ -129,7 +130,11 @@ def generate_unique_bind_code(prefix: str = "CO") -> str:
     return clean_prefix + "".join(secrets.choice(_BIND_CODE_ALPHABET) for _ in range(rand_len))
 
 
-def is_bind_code_claimed_by_other(payload_bytes: bytes, my_owner_id: str) -> tuple[bool, str]:
+def is_bind_code_claimed_by_other(
+    payload_bytes: bytes,
+    my_owner_id: str,
+    my_company_name: str = "",
+) -> tuple[bool, str]:
     """Check whether a retained MQTT owner/profile payload belongs to a different company.
 
     Returns (is_conflict, other_company_name).
@@ -146,14 +151,17 @@ def is_bind_code_claimed_by_other(payload_bytes: bytes, my_owner_id: str) -> tup
     remote_owner = str(data.get("owner_id") or "").strip()
     remote_company = str(data.get("company_name") or "").strip()
     my_id = (my_owner_id or "").strip()
+    my_comp = (my_company_name or "").strip()
 
     if remote_owner:
         if my_id and remote_owner == my_id:
             return False, ""
         return True, remote_company or "其他公司"
 
-    # Legacy retained profile published before owner_id existed: treat non-empty company as occupied
+    # Legacy retained profile published before owner_id existed: allow seamless upgrade for same company name
     if remote_company:
+        if my_comp and remote_company == my_comp:
+            return False, ""
         return True, remote_company
     return False, ""
 
@@ -205,7 +213,9 @@ def check_bind_code_availability(
             subbed.set()
 
         def _on_message(_cl, _ud, msg):
-            is_other, other_name = is_bind_code_claimed_by_other(msg.payload, my_owner_id)
+            is_other, other_name = is_bind_code_claimed_by_other(
+                msg.payload, my_owner_id, config.company_name
+            )
             if is_other:
                 state["conflict_name"] = other_name
                 conflict_evt.set()
@@ -241,10 +251,13 @@ def check_bind_code_availability(
         return True, "目前無法連線至雲端伺服器檢查重複碼，啟動手機同步時將自動複核。", False
 
 
-def _normalize_bind_code(code: str) -> str:
+def normalize_bind_code(code: str) -> str:
     clean = (code or "").strip().upper()
     clean = "".join(ch for ch in clean if ch.isalnum() or ch in ("-", "_"))
     return clean or "AIWORK88"
+
+
+_normalize_bind_code = normalize_bind_code
 
 
 def _fnv1a_32_hex(text: str) -> str:
@@ -413,7 +426,13 @@ class MqttSyncClient:
         host = self.effective_host
         port = self.effective_port
         norm_code = _normalize_bind_code(self.config.company_bind_code)
+        had_owner_id = bool((self.config.company_instance_id or "").strip())
         my_owner_id = self.config.ensure_company_instance_id()
+        if not had_owner_id and not os.environ.get("PYTEST_CURRENT_TEST"):
+            try:
+                self.config.save_to_env()
+            except Exception:
+                pass
 
         try:
             client = self._create_paho_client("aiwork-pc")
@@ -458,7 +477,9 @@ class MqttSyncClient:
             def _on_message(_cl, _ud, msg):
                 if msg.topic.endswith("/owner") or msg.topic.endswith("/profile"):
                     if claiming_phase["active"]:
-                        is_other, other_name = is_bind_code_claimed_by_other(msg.payload, my_owner_id)
+                        is_other, other_name = is_bind_code_claimed_by_other(
+                            msg.payload, my_owner_id, self.config.company_name
+                        )
                         if is_other:
                             conflict_state["name"] = other_name
                             conflict_evt.set()
