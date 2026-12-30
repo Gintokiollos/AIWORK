@@ -303,12 +303,14 @@ class WorkspaceMemoryService:
 
         if self.llm.is_live and q:
             extra_kb_block = ""
-            if snap.get("counts", {}).get("kb_docs", 0) > 0:
+            # Only drill into KB (public role only, 1 hop) when the question is not a pure operational query
+            is_pure_ops = any(k in q for k in ("庫存", "物資", "請假", "派班", "打卡", "證照", "監控", "習慣", "偏好"))
+            if not is_pure_ops and snap.get("counts", {}).get("kb_docs", 0) > 0:
                 try:
                     from services.knowledge_base import KnowledgeBaseService
 
                     kb_chunks, _hops = KnowledgeBaseService(self.db, self.llm)._ai_retrieve_relevant_chunks(
-                        q, user_role="admin", max_docs=4, max_chunks=8
+                        q, user_role="public", max_docs=4, max_chunks=8, max_hops=1
                     )
                     if kb_chunks:
                         extra_kb_block = "\n\n【AI 自主追查到的知識庫原文片段】\n" + "\n".join(

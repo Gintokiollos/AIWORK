@@ -562,10 +562,18 @@ class DocOrganizerService:
                 break
 
         target = "新建資料夾" if any(k in cmd for k in ("新建", "建立", "新增")) else "AI歸檔結果"
+        m_new = re.search(
+            r"(?:新建|建立|新增)(?:一個|個)?[「『\"']?([^\s，,。；;「」『』\"'並把將放移]+?)(?:並把|並將|把|將|放|移|$)",
+            cmd,
+        )
+        if m_new:
+            cand_new = m_new.group(1).strip()
+            if cand_new and cand_new not in ("資料夾", "文件夾", "目錄"):
+                target = cand_new
         m_dest = re.search(r"(?:移到|調到|搬到|放到|複製到|存到|歸檔到|轉移到)\s*[「『\"']?([^\s，,。；;「」『』\"']+)[」』\"']?", cmd)
         if m_dest:
             cand_target = m_dest.group(1).strip()
-            if cand_target not in ("當中", "里面", "裡面", "裡", "中", "這裡", "這裏", "該資料夾", "該文件夾"):
+            if cand_target not in ("當中", "里面", "裡面", "裡", "中", "這裡", "這裏", "該資料夾", "該文件夾", "進去", "裡面去", "裏面"):
                 target = cand_target
 
         keyword = ""
@@ -596,8 +604,11 @@ class DocOrganizerService:
         """Interpret natural-language file request and invoke preset sandboxed file tools."""
         paths = [Path(p) for p in file_paths if Path(p).exists() and Path(p).is_file()]
         cmd_str = str(command or "")
-        # Honor explicit Windows path in user's command (e.g. "在D:\work\AI新建一個文件夾...") while blocking OS dirs
-        m_win_dir = re.search(r"([A-Za-z]:\\[^\s，,。；;「」『』\"'建立新增把將並和]+)", cmd_str)
+        # Honor explicit Windows path in user's command (stops before Chinese action verbs, preserves names like 協和工程)
+        m_win_dir = re.search(
+            r"([A-Za-z]:\\[^\s，,。；;「」『』\"']+?)(?=(?:新建|建立|新增|並把|並將|把|將|移到|放到|裡|裏|中|\s|$))",
+            cmd_str,
+        )
         explicit_root: Optional[Path] = None
         if m_win_dir:
             cand_root = Path(m_win_dir.group(1).rstrip("\\/"))

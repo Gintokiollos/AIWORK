@@ -204,8 +204,8 @@ class VideoAdapter:
         clean_ratio = aspect_ratio if aspect_ratio in ("9:16", "16:9", "1:1") else "9:16"
         clean_res = resolution.lower().strip() if str(resolution or "").lower().strip() in ("480p", "720p", "1080p") else "480p"
         size_map = {
-            ("480p", "9:16"): "480x854",
-            ("480p", "16:9"): "854x480",
+            ("480p", "9:16"): "480x848",
+            ("480p", "16:9"): "848x480",
             ("480p", "1:1"): "480x480",
             ("720p", "9:16"): "720x1280",
             ("720p", "16:9"): "1280x720",

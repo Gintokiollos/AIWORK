@@ -354,6 +354,9 @@ class InventoryService:
                 existing_map[str(saved["name"]).strip().lower()] = saved
                 summary_parts.append(f"{saved['name']} 盤點為 {saved['quantity']:g}{saved['unit']}")
             elif mode == "out":
+                if qty <= 0:
+                    rejected_parts.append(f"「{e['name']}」領用數量必須大於 0")
+                    continue
                 cur_it = existing_map.get(str(e["name"]).strip().lower())
                 if cur_it is None:
                     rejected_parts.append(f"庫存中尚無「{e['name']}」，無法領用 {qty:g}{e['unit']}（請先入庫）")

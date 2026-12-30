@@ -662,6 +662,7 @@ class KnowledgeBaseService:
         user_role: str,
         max_docs: int = 6,
         max_chunks: int = 22,
+        max_hops: int = 2,
         progress_cb: Optional[Callable[[int, int, str], None]] = None,
         cancel_check: Optional[Callable[[], bool]] = None,
     ) -> tuple[List[RetrievedChunk], int]:
@@ -740,7 +741,7 @@ class KnowledgeBaseService:
         hops_used = 1
         # ---- Hop 2: Autonomous follow-up lookup if unread docs may enrich Hop 1 findings ----
         unread_lines = [line for did, line in catalog_lines.items() if did not in seen_dids]
-        if unread_lines and len(picked) < max_chunks:
+        if max_hops >= 2 and unread_lines and len(picked) < max_chunks:
             if cancel_check and cancel_check():
                 raise InterruptedError("使用者已取消知識庫查詢")
             if progress_cb:

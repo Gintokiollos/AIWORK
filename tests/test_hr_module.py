@@ -81,6 +81,16 @@ def test_hr_service_employees_certs_payroll_and_recruiting(
     assert cands[0].name == "張大偉"
     assert cands[0].score > cands[1].score
 
+    # Verify HR actions record task_logs entries
+    hr_logs = [
+        log for log in temp_db.list_task_logs(20)
+        if log.get("module") == "人力資源管理"
+    ]
+    hr_titles = [str(log.get("title", "")) for log in hr_logs]
+    assert any("薪資試算" in t for t in hr_titles)
+    assert any("AI 生成職位說明書" in t for t in hr_titles)
+    assert any("AI 履歷篩選" in t for t in hr_titles)
+
 
 def test_ui_optimizations_and_hr_view_smoke(mock_config: AppConfig, tmp_path: Path):
     app = _get_qapp()
