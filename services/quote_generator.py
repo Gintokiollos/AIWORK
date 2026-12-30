@@ -1718,27 +1718,50 @@ class QuoteGeneratorService:
     # =========================================================================
     @staticmethod
     def _classify_material_deterministic(path: Path, text: str) -> tuple[str, str]:
-        """Classify a dropped file into 'template' | 'pricelist' | 'inquiry' | 'reference'."""
+        """Pick only quote-relevant files ('pricelist' | 'template' | 'inquiry'); auto-skip everything else ('ignore')."""
         ext = path.suffix.lower()
         name_low = path.name.lower()
         body_low = (text or "").lower()
 
         is_tpl_ext = ext in (".docx", ".doc", ".xlsx")
-        tpl_name_hit = any(k in name_low for k in ("範本", "范本", "模板", "template", "報價單", "报价单", "quotation"))
+        pl_name_hit = any(
+            k in name_low
+            for k in ("價目", "价目", "價格表", "价格表", "報價明細", "报价明细", "產品清單", "产品清单", "price", "sku")
+        )
+        inq_name_hit = any(
+            k in name_low
+            for k in ("詢價", "询价", "採購需求", "采购需求", "採購單", "采购单", "inquiry", "rfq", "請報價", "请报价")
+        )
+        tpl_name_hit = any(
+            k in name_low
+            for k in ("範本", "范本", "模板", "template", "報價單", "报价单", "報價書", "报价书", "quotation")
+        )
+        ignore_name_hit = any(
+            k in name_low
+            for k in (
+                "型錄", "型录", "目錄", "目录", "手冊", "手册", "說明書", "说明书",
+                "簡介", "简介", "公司介紹", "公司介绍", "發票", "发票", "invoice",
+                "收據", "收据", "receipt", "合約", "合同", "contract", "brochure",
+                "datasheet", "manual", "profile", "新聞", "新闻",
+            )
+        )
+
+        # 1. Explicit quote-specific filenames win first
+        if pl_name_hit and ext in (".csv", ".xlsx", ".docx", ".doc"):
+            return "pricelist", "檔名含價目表／報價明細關鍵字"
+        if inq_name_hit:
+            return "inquiry", "檔名含客戶詢價／採購需求關鍵字"
+        if is_tpl_ext and tpl_name_hit and not ignore_name_hit:
+            return "template", "檔名為公司報價單／報價書範本"
+
+        # 2. Immediately skip obvious non-quote documents (brochures, intros, invoices, manuals, proposals)
+        if ignore_name_hit or (ext == ".pdf" and not inq_name_hit):
+            return "ignore", "非報價所需（型錄／簡介／發票／PDF 說明檔），已自動略過"
+
         tpl_body_hit = sum(
             1 for k in ("報價單", "报价单", "quotation", "有效期限", "條款", "条款", "簽名", "签名", "回簽", "客戶確認", "總計", "subtotal", "grand total")
             if k in body_low
         )
-        pl_name_hit = any(k in name_low for k in ("價目", "价目", "價格表", "价格表", "產品清單", "产品清单", "price", "catalog", "sku"))
-        inq_name_hit = any(k in name_low for k in ("詢價", "询价", "需求", "inquiry", "rfq", "請報價", "请报价"))
-
-        if pl_name_hit and ext in (".csv", ".xlsx", ".docx", ".doc"):
-            return "pricelist", "檔名含價目表／產品清單關鍵字"
-        if inq_name_hit:
-            return "inquiry", "檔名含客戶詢價／需求關鍵字"
-        if is_tpl_ext and (tpl_name_hit or tpl_body_hit >= 2):
-            return "template", "辨識為公司既有報價單範本（含報價結構與條款）"
-
         pl_body_hits = sum(
             1 for k in ("sku", "單價", "单价", "unit_price", "市場價", "市场价", "成本價", "成本价", "品名", "單位", "单位")
             if k in body_low
@@ -1747,16 +1770,20 @@ class QuoteGeneratorService:
             return "pricelist", "CSV 表格含品名／單價欄位"
         if ext in (".xlsx", ".docx", ".doc") and pl_body_hits >= 2 and tpl_body_hit < 2:
             return "pricelist", "表格含多項品名與單價資訊"
+        if is_tpl_ext and tpl_body_hit >= 3:
+            return "template", "辨識為公司既有報價單範本（含報價結構與條款）"
 
-        inq_body_hits = sum(
-            1 for k in ("需要", "請問", "请问", "詢價", "询价", "報價給我", "报价给我", "打折", "折扣", "需求", "想要")
-            if k in body_low
-        )
-        has_qty = bool(re.search(r"\d+\s*(?:台|臺|個|个|套|組|组|批|支|瓶|箱|份|次)", text or ""))
-        if inq_body_hits >= 1 or (ext in (".txt", ".md") and has_qty):
-            return "inquiry", "內容為客戶白話詢價或採購數量需求"
+        # 3. Only treat short text/doc with explicit buying intent + quantity as customer inquiry
+        if ext in (".txt", ".docx", ".doc") and len(text or "") <= 2500:
+            inq_body_hits = sum(
+                1 for k in ("請問", "请问", "詢價", "询价", "報價給我", "报价给我", "請報價", "请报价", "想買", "採購")
+                if k in body_low
+            )
+            has_qty = bool(re.search(r"\d+\s*(?:台|臺|個|个|套|組|组|批|支|瓶|箱|份|次)", text or ""))
+            if inq_body_hits >= 1 and has_qty:
+                return "inquiry", "內容為客戶白話詢價與採購數量需求"
 
-        return "reference", "歸類為產品規格／合約／參考資料（自動匯入企業知識庫）"
+        return "ignore", "非價目表、報價範本或客戶詢價，已自動略過"
 
     def _classify_material_role(self, path: Path, text: str) -> tuple[str, str]:
         """Classify a dropped file using Live LLM with deterministic fallback."""
@@ -1764,21 +1791,21 @@ class QuoteGeneratorService:
         if not self.llm.is_live:
             return det_role, det_reason
         sys_p = (
-            "你是報價工作台的資料分類助手。請判斷使用者投入的檔案屬於以下哪一類（四選一）：\n"
-            "- 'template'：公司報價單範本／舊報價單（Word/Excel，用來套版）\n"
-            "- 'pricelist'：公司價目表／產品價格清單（含品名與單價）\n"
-            "- 'inquiry'：客戶詢價單／採購需求文字\n"
-            "- 'reference'：其他參考資料（產品手冊、規格書、合約條款等）\n"
-            '只輸出 JSON：{"role": "template|pricelist|inquiry|reference", "reason": "15字內繁中理由"}'
+            "你是報價工作台的資料篩選助手。使用者常一次投入整批資料夾，你必須只挑出報價真正需要的檔案，其餘一律略過（四選一）：\n"
+            "- 'pricelist'：公司價目表／產品報價明細（Excel/CSV/Word，含品名與單價）\n"
+            "- 'template'：公司報價單範本／舊報價書（Word/Excel，用來套用格式）\n"
+            "- 'inquiry'：真正的客戶詢價單／採購需求（必須是客戶向我們詢價，絕不可把產品型錄、公司簡介、技術方案誤判為詢價）\n"
+            "- 'ignore'：非報價必需檔案（產品型錄、規格手冊、公司簡介、發票、方案文章、無關文件），自動省去略過\n"
+            '只輸出 JSON：{"role": "pricelist|template|inquiry|ignore", "reason": "15字內繁中理由"}'
         )
         usr_p = f"檔名：{path.name}\n副檔名：{path.suffix}\n前段內容：\n{(text or '')[:1500]}"
         try:
             data = self.llm.complete_json(sys_p, usr_p, max_retries=1)
             role = str(data.get("role") or "").strip().lower()
             reason = str(data.get("reason") or det_reason).strip()[:40]
-            if role in ("template", "pricelist", "inquiry", "reference"):
+            if role in ("template", "pricelist", "inquiry", "ignore"):
                 if role == "template" and path.suffix.lower() not in (".docx", ".doc", ".xlsx"):
-                    role = "inquiry" if det_role == "inquiry" else "reference"
+                    role = "ignore"
                 return role, reason
         except Exception:
             pass
@@ -1789,7 +1816,7 @@ class QuoteGeneratorService:
         file_paths: List[Path | str],
         kb_service: Any = None,
     ) -> Dict[str, Any]:
-        """Auto-identify any dropped files (quote template, pricelist, inquiry, or reference) and route them."""
+        """Auto-pick only quote-needed files (pricelist, template, inquiry) and skip irrelevant files."""
         from core.file_parsers import parse_document
 
         results: List[Dict[str, Any]] = []
@@ -1797,7 +1824,7 @@ class QuoteGeneratorService:
         pricelist_replaced_this_batch = False
         template_path = ""
         inquiry_chunks: List[str] = []
-        indexed_refs = 0
+        skipped_count = 0
 
         for raw_p in file_paths:
             p = Path(raw_p)
@@ -1835,16 +1862,9 @@ class QuoteGeneratorService:
                 else:
                     if prev_products:
                         self.db.upsert_products(prev_products)
-                    if kb_service is not None:
-                        role = "reference"
-                        for old_doc in self.db.list_kb_documents():
-                            if str(old_doc.get("filename") or "").lower() == p.name.lower():
-                                self.db.delete_kb_document(int(old_doc["doc_id"]))
-                        kb_service.index_files([(p, "public")])
-                        indexed_refs += 1
-                        action_note = "未檢出標準價目欄，已自動存入企業知識庫供參考"
-                    else:
-                        action_note = "未檢出標準價目欄（已保留原價目表）"
+                    role = "ignore"
+                    skipped_count += 1
+                    action_note = "未檢出標準價目欄，已自動略過"
 
             elif role == "template":
                 self.config.quote_template_path = str(p.resolve())
@@ -1860,29 +1880,21 @@ class QuoteGeneratorService:
                     inquiry_chunks.append(text.strip()[:2500])
                     action_note = "已覆蓋帶入最新客戶詢價，準備自動試算"
                 else:
-                    action_note = "無法提取文字內容"
+                    role = "ignore"
+                    skipped_count += 1
+                    action_note = "無法提取文字內容，已自動略過"
 
             else:
-                if kb_service is not None:
-                    try:
-                        # Overwrite any existing KB document with the same filename (even from another folder)
-                        for old_doc in self.db.list_kb_documents():
-                            if str(old_doc.get("filename") or "").lower() == p.name.lower():
-                                self.db.delete_kb_document(int(old_doc["doc_id"]))
-                        kb_service.index_files([(p, "public")])
-                        indexed_refs += 1
-                        action_note = "已覆蓋／更新至企業知識庫（產出方案書可直接引用）"
-                    except Exception:
-                        action_note = "已識別為參考資料"
-                else:
-                    action_note = "已識別為參考資料"
+                role = "ignore"
+                skipped_count += 1
+                action_note = "非報價所需，已自動略過"
 
             role_zh = {
                 "pricelist": "價目表",
                 "template": "報價單範本",
                 "inquiry": "客戶詢價",
-                "reference": "參考資料",
-            }.get(role, "資料")
+                "ignore": "已略過",
+            }.get(role, "已略過")
             results.append({
                 "filename": p.name,
                 "path": str(p.resolve()),
@@ -1892,12 +1904,24 @@ class QuoteGeneratorService:
                 "action": action_note,
             })
 
-        summary_parts = [f"{r['role_zh']}《{r['filename']}》→ {r['action']}" for r in results]
+        used_parts = [
+            f"{r['role_zh']}《{r['filename']}》→ {r['action']}"
+            for r in results
+            if r["role"] != "ignore"
+        ]
+        if skipped_count > 0:
+            skip_note = f"（已自動略過 {skipped_count} 份非報價檔案）"
+        else:
+            skip_note = ""
+        summary = ("｜".join(used_parts) + skip_note) if used_parts else (
+            f"未檢出價目表或報價單範本{skip_note}。" if skipped_count else "未找到可處理的支援檔案。"
+        )
         return {
             "items": results,
             "imported_products": imported_products,
             "template_path": template_path,
             "inquiry_text": "\n\n".join(inquiry_chunks),
-            "indexed_refs": indexed_refs,
-            "summary": "｜".join(summary_parts) if summary_parts else "未找到可處理的支援檔案。",
+            "indexed_refs": 0,
+            "skipped_count": skipped_count,
+            "summary": summary,
         }
