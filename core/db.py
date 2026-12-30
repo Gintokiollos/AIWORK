@@ -1033,9 +1033,9 @@ class WorkbenchDB:
                 (
                     int(item_id),
                     str(row["name"]),
-                    f"照片留痕 (+{len(clean_new)}張)",
+                    f"匯入照片 (+{len(clean_new)}張)",
                     float(row["quantity"] or 0.0),
-                    note.strip() or f"匯入 {len(clean_new)} 張庫存留痕照片",
+                    note.strip() or f"匯入 {len(clean_new)} 張庫存照片",
                     json.dumps(clean_new, ensure_ascii=False),
                     now,
                 ),

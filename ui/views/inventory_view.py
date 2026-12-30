@@ -86,14 +86,14 @@ class _InventoryPhotoGalleryDialog(QDialog):
 
     def _render(self) -> None:
         if not self._paths:
-            self.setWindowTitle(f"{self._item_name} — 留痕照片")
-            self._img_lbl.setText("目前尚無可讀取的留痕照片。")
+            self.setWindowTitle(f"{self._item_name} — 照片")
+            self._img_lbl.setText("目前尚無可讀取的照片。")
             self._lbl_info.setText("0 / 0")
             self._btn_prev.setEnabled(False)
             self._btn_next.setEnabled(False)
             return
         p = Path(self._paths[self._idx])
-        self.setWindowTitle(f"{self._item_name} 留痕照片（第 {self._idx + 1} / {len(self._paths)} 張）")
+        self.setWindowTitle(f"{self._item_name} 照片（第 {self._idx + 1} / {len(self._paths)} 張）")
         pm = QPixmap(str(p))
         if not pm.isNull():
             self._img_lbl.setPixmap(
@@ -132,9 +132,9 @@ class InventoryView(BaseModuleView):
             "💬 直接輸入：進貨 20 瓶漂白水、15 支拖把放總倉 ／ 皇朝廣場領用 5 瓶漂白水 ／ 盤點垃圾袋剩 6 卷"
         )
         self.dialogue_edit.returnPressed.connect(self._on_submit_dialogue)
-        self.btn_attach_pending = QPushButton("附留痕照片…")
+        self.btn_attach_pending = QPushButton("附照片…")
         self.btn_attach_pending.setProperty("ghost", True)
-        self.btn_attach_pending.setToolTip("可先挑選單據／貨架／送貨照片，按下入庫時一併永久存檔留痕")
+        self.btn_attach_pending.setToolTip("可先挑選單據／貨架／送貨照片，按下入庫時一併永久存檔")
         self.btn_attach_pending.clicked.connect(self._on_pick_pending_photos)
         self.btn_submit = QPushButton("AI 自動入庫並更新 CSV")
         self.btn_submit.setProperty("primary", True)
@@ -171,8 +171,8 @@ class InventoryView(BaseModuleView):
         self.search_edit.textChanged.connect(self._apply_filter)
         bar.addWidget(self.search_edit)
 
-        self.btn_import_photo = QPushButton("匯入留痕照片…")
-        self.btn_import_photo.setToolTip("為左側選中的物資匯入單據、貨架或現場照片永久留痕（可多選）")
+        self.btn_import_photo = QPushButton("匯入照片…")
+        self.btn_import_photo.setToolTip("為左側選中的物資匯入單據、貨架或現場照片（可多選）")
         self.btn_import_photo.clicked.connect(self._on_import_photos_for_selected)
         bar.addWidget(self.btn_import_photo)
 
@@ -184,7 +184,7 @@ class InventoryView(BaseModuleView):
         btn_more = QPushButton("⋯ 更多操作")
         btn_more.setProperty("ghost", True)
         menu = QMenu(self)
-        menu.addAction("查看選取物資留痕照片", self._on_view_selected_photos)
+        menu.addAction("查看選取物資照片", self._on_view_selected_photos)
         menu.addAction("載入清潔物資範例（5 項）", self.on_load_sample_data)
         menu.addAction("刪除選取物資", self._on_delete_selected)
         btn_more.setMenu(menu)
@@ -200,7 +200,7 @@ class InventoryView(BaseModuleView):
 
         self.table = QTableWidget(0, 8)
         configure_accessible_table(self.table)
-        self.table.setHorizontalHeaderLabels(["品名", "分類", "現有庫存", "單位", "安全庫存", "存放位置", "狀態", "留痕照片"])
+        self.table.setHorizontalHeaderLabels(["品名", "分類", "現有庫存", "單位", "安全庫存", "存放位置", "狀態", "照片"])
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
@@ -306,7 +306,7 @@ class InventoryView(BaseModuleView):
                 if updated:
                     self.dialogue_edit.clear()
                     self._pending_photos.clear()
-                    self.btn_attach_pending.setText("附留痕照片…")
+                    self.btn_attach_pending.setText("附照片…")
                     self.on_refresh()
                     self.status_message.emit(str(msg))
                 else:
@@ -329,14 +329,14 @@ class InventoryView(BaseModuleView):
     def _on_pick_pending_photos(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
             self,
-            "選擇隨本次入庫／盤點留痕的照片（可多選）",
+            "選擇隨本次入庫／盤點附加的照片（可多選）",
             "",
             "圖片檔案 (*.jpg *.jpeg *.png *.webp *.bmp);;所有檔案 (*.*)",
         )
         if files:
             self._pending_photos = list(files)
-            self.btn_attach_pending.setText(f"附留痕照片 ({len(files)})")
-            self.status_message.emit(f"已附加 {len(files)} 張留痕照片，送出入庫後將自動永久歸檔。")
+            self.btn_attach_pending.setText(f"附照片 ({len(files)})")
+            self.status_message.emit(f"已附加 {len(files)} 張照片，送出入庫後將自動永久歸檔。")
 
     def _selected_record(self) -> Optional[dict]:
         row = self.table.currentRow()
@@ -348,11 +348,11 @@ class InventoryView(BaseModuleView):
     def _on_import_photos_for_selected(self) -> None:
         rec = self._selected_record()
         if not rec:
-            show_friendly_error(self, "請先選取物資", "請先在左側庫存表中點選一筆物資，再點「匯入留痕照片…」。")
+            show_friendly_error(self, "請先選取物資", "請先在左側庫存表中點選一筆物資，再點「匯入照片…」。")
             return
         files, _ = QFileDialog.getOpenFileNames(
             self,
-            f"為「{rec['name']}」匯入留痕照片（可多選）",
+            f"為「{rec['name']}」匯入照片（可多選）",
             "",
             "圖片檔案 (*.jpg *.jpeg *.png *.webp *.bmp);;所有檔案 (*.*)",
         )
@@ -362,7 +362,7 @@ class InventoryView(BaseModuleView):
             saved, _csv_p = self.service.attach_photos(int(rec["item_id"]), files)
             self.on_refresh()
             total = len(self.service.get_item_photos(saved))
-            self.status_message.emit(f"已為「{saved['name']}」永久留存 {len(files)} 張照片（累計 {total} 張）並同步 CSV。")
+            self.status_message.emit(f"已為「{saved['name']}」匯入 {len(files)} 張照片（累計 {total} 張）並同步 CSV。")
         except Exception as exc:
             show_friendly_error(self, "匯入照片失敗", str(exc))
 
@@ -372,7 +372,7 @@ class InventoryView(BaseModuleView):
             return
         photos = self.service.get_item_photos(rec)
         if not photos:
-            show_friendly_error(self, "尚無留痕照片", f"物資「{rec['name']}」目前還沒有留痕照片，可點上方「匯入留痕照片…」補傳。")
+            show_friendly_error(self, "尚無照片", f"物資「{rec['name']}」目前還沒有照片，可點上方「匯入照片…」補傳。")
             return
         dlg = _InventoryPhotoGalleryDialog(str(rec.get("name") or "物資"), photos, parent=self)
         dlg.exec()

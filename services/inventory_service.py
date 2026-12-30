@@ -212,9 +212,9 @@ class InventoryService:
         csv_p = self.sync_csv()
         self.db.log_task(
             "物資清點庫存",
-            f"物資留痕拍照：{saved['name']} (+{len(archived)} 張)",
+            f"物資匯入照片：{saved['name']} (+{len(archived)} 張)",
             "完成",
-            note or f"已永久留存 {len(archived)} 張庫存現場／單據照片",
+            note or f"已匯入 {len(archived)} 張庫存現場／單據照片",
             archived[0],
         )
         return saved, csv_p
@@ -238,7 +238,7 @@ class InventoryService:
         items = self.list_items()
         with target.open("w", encoding="utf-8-sig", newline="") as f:
             writer = csv.writer(f)
-            writer.writerow(["物資編號", "品名", "分類", "現有庫存", "單位", "安全庫存", "庫存狀態", "存放位置", "留痕照片", "最近備註", "更新時間"])
+            writer.writerow(["物資編號", "品名", "分類", "現有庫存", "單位", "安全庫存", "庫存狀態", "存放位置", "照片", "最近備註", "更新時間"])
             for it in items:
                 qty = float(it.get("quantity") or 0)
                 min_s = float(it.get("min_stock") or 5)
@@ -370,22 +370,22 @@ class InventoryService:
         if photo_paths:
             valid_src = [p for p in photo_paths if Path(p).exists() and Path(p).is_file()]
             if not valid_src:
-                photo_err = "（留痕照片檔案不存在或已移走，未成功歸檔）"
+                photo_err = "（照片檔案不存在或已移走，未成功歸檔）"
             else:
                 for idx_u, saved_it in enumerate(updated):
                     try:
                         saved_with_p, _ = self.attach_photos(
                             int(saved_it["item_id"]),
                             list(valid_src),
-                            note=f"隨對話入庫留痕：{text.strip()[:50]}",
+                            note=f"隨對話入庫附圖：{text.strip()[:50]}",
                         )
                         updated[idx_u] = saved_with_p
                         attached_count = len(valid_src)
                     except Exception as exc:
-                        photo_err = f"（留痕照片歸檔失敗：{exc}）"
+                        photo_err = f"（照片歸檔失敗：{exc}）"
 
         csv_p = self.sync_csv()
-        photo_note = f"（已永久留存 {attached_count} 張照片）" if attached_count > 0 else photo_err
+        photo_note = f"（已匯入 {attached_count} 張照片）" if attached_count > 0 else photo_err
         self.db.log_task("物資清點庫存", f"對話更新 {len(updated)} 項物資", "完成", "；".join(summary_parts) + photo_note, str(csv_p))
         return updated, csv_p, f"已自動處理 {len(updated)} 項並同步 CSV{photo_note}：" + "、".join(summary_parts)
 

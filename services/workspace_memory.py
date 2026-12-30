@@ -281,7 +281,7 @@ class WorkspaceMemoryService:
             f"【常用系統資料夾路徑】輸出資料夾：{get_exports_dir().resolve()}；"
             f"歸檔資料夾：{get_archives_dir().resolve()}；"
             f"物資 CSV：{get_data_dir().resolve() / 'inventory' / 'cleaning_inventory.csv'}；"
-            f"物資留痕照片：{get_data_dir().resolve() / 'inventory' / 'photos'}"
+            f"物資照片：{get_data_dir().resolve() / 'inventory' / 'photos'}"
         )
         return "\n".join(lines)
 
@@ -324,7 +324,7 @@ class WorkspaceMemoryService:
             if inv_csv.exists():
                 found_links.append(f"• **清潔物資即時 CSV**：{inv_csv}")
             if inv_photos.exists():
-                found_links.append(f"• **物資留痕照片夾**：{inv_photos}")
+                found_links.append(f"• **物資照片夾**：{inv_photos}")
             for lg in self.db.list_task_logs(10):
                 op = str(lg.get("output_path") or "").strip()
                 if op and Path(op).exists():

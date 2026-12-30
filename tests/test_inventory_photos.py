@@ -20,7 +20,7 @@ def test_inventory_photo_archive_on_dialogue_and_manual_attach(tmp_path: Path) -
     # 1. Attach photo directly during conversational intake
     updated, csv_p, msg = svc.process_dialogue("剛進貨 20 瓶漂白水放總倉", photo_paths=[src1])
     assert len(updated) == 1
-    assert "留存 1 張照片" in msg
+    assert "匯入 1 張照片" in msg
 
     item = svc.list_items()[0]
     photos = svc.get_item_photos(item)
@@ -39,11 +39,11 @@ def test_inventory_photo_archive_on_dialogue_and_manual_attach(tmp_path: Path) -
     assert len(photos2) == 2
     assert all(Path(p).exists() for p in photos2)
 
-    # 3. Verify CSV includes the 留痕照片 column with count & filenames
+    # 3. Verify CSV includes the 照片 column with count & filenames
     csv_text = csv_p.read_text(encoding="utf-8-sig")
-    assert "留痕照片" in csv_text
+    assert "照片" in csv_text
     assert "2 張" in csv_text
 
     # 4. Verify audit log recorded the photo attachments
     logs = svc.list_logs(10)
-    assert any("照片留痕" in str(lg.get("action") or "") for lg in logs)
+    assert any("匯入照片" in str(lg.get("action") or "") for lg in logs)
