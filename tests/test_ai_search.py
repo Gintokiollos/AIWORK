@@ -46,3 +46,28 @@ def test_ai_search_local_files_and_workbench_db(tmp_path: Path) -> None:
     assert any(h.open_target == str(f_quote.resolve()) for h in res.hits)
     assert not any("~$皇朝大廈" in h.title for h in res.hits)
     assert "皇朝大廈" in res.ai_answer
+
+
+def test_ai_search_web_calls_adapter_search(tmp_path: Path) -> None:
+    from core.web_search_adapter import WebSearchAdapter, WebSearchItem
+
+    db = WorkbenchDB(tmp_path / "search_web.db")
+    cfg = AppConfig(ai_mode="mock")
+    llm = LLMAdapter(cfg)
+    adapter = WebSearchAdapter(
+        custom_fetcher=lambda _q, _ch, _lim: [
+            WebSearchItem(
+                title="澳門環保節能基金補助計劃",
+                source="澳門環保局",
+                published_date="2026-12-30",
+                snippet="中小企節能設備最高補助 50%",
+                url="https://www.dspa.gov.mo/subsidy",
+                channel="新聞動態",
+            )
+        ]
+    )
+    svc = AISearchService(db, llm, cfg)
+    svc.web_adapter = adapter
+    res = svc.search("澳門 環保節能 補助 招標", search_local=False, search_db=False, search_web=True)
+    assert res.counts["web"] == 1
+    assert res.hits[0].open_target == "https://www.dspa.gov.mo/subsidy"

@@ -272,9 +272,22 @@ class AISearchService:
     def _search_web(self, query: str, max_results: int = 8) -> List[SearchHit]:
         hits: List[SearchHit] = []
         try:
-            items, _warns = self.web_adapter.search_keywords(
-                [query], max_results=max_results, online_enabled=True
+            kws = [t for t in re.split(r"[\s,，、]+", str(query or "").strip()) if t][:5] or [query]
+            items, _warns = self.web_adapter.search(
+                kws,
+                online_enabled=True,
+                channel_filter="全部",
+                max_results=max_results,
             )
+            # If a long multi-keyword query is too narrow for news RSS, broaden once with shorter terms
+            if not items and len(kws) >= 2:
+                broad_q = f"{kws[0]} {kws[-1]}" if len(kws) >= 3 else kws[0]
+                items, _warns = self.web_adapter.search(
+                    [broad_q],
+                    online_enabled=True,
+                    channel_filter="新聞動態",
+                    max_results=max_results,
+                )
             for idx, it in enumerate(items[:max_results]):
                 hits.append(
                     SearchHit(
