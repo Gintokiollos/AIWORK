@@ -114,23 +114,36 @@ def test_kb_ai_first_retrieval_picks_product_brochures_for_company_products(
 
     f_hb = tmp_path / "company_handbook.md"
     f_hb.write_text("公司員工手冊：上班時間 09:00-18:00，請遵守公司規定。", encoding="utf-8")
+    f_pl = tmp_path / "產品報價明細.txt"
+    f_pl.write_text("商品清單：DO16 控制器 MOP 4,500；IAQS 空氣品質監測器 MOP 3,200。", encoding="utf-8")
     f_p1 = tmp_path / "型錄-IOT控制系統(DO16).txt"
     f_p1.write_text("DO16 智能邏輯控制系統，支援 16 路繼電器控制與遠端節能排程。", encoding="utf-8")
     f_p2 = tmp_path / "型錄-多合一空氣品質監測器(IAQS).txt"
     f_p2.write_text("IAQS 室內空氣品質監測器，即時監測 CO2、PM2.5、溫濕度。", encoding="utf-8")
-    kb.index_files([(f_hb, "public"), (f_p1, "public"), (f_p2, "public")])
+    kb.index_files([(f_hb, "public"), (f_pl, "public"), (f_p1, "public"), (f_p2, "public")])
 
     docs = {d["filename"]: int(d["doc_id"]) for d in db.list_kb_documents()}
-    p_ids = [docs["型錄-IOT控制系統(DO16).txt"], docs["型錄-多合一空氣品質監測器(IAQS).txt"]]
+    pl_id = docs["產品報價明細.txt"]
+    brochure_ids = [docs["型錄-IOT控制系統(DO16).txt"], docs["型錄-多合一空氣品質監測器(IAQS).txt"]]
 
-    monkeypatch.setattr(llm, "complete_json", lambda _s, _u, **_kw: {"doc_ids": p_ids})
+    # Hop 1 picks pricelist; Hop 2 sees DO16/IAQS in pricelist and autonomously pulls both brochures!
+    hop_calls = {"n": 0}
+
+    def fake_json(_s, u, **_kw):
+        hop_calls["n"] += 1
+        if "第 1 輪已讀摘要" in u:
+            assert "MOP 4,500" in u  # AI actually read Hop 1 pricelist content before deciding Hop 2
+            return {"more_doc_ids": brochure_ids}
+        return {"doc_ids": [pl_id]}
+
+    monkeypatch.setattr(llm, "complete_json", fake_json)
     monkeypatch.setattr(
         llm,
         "complete_text",
         lambda _s, u, **_kw: (
-            "1. **DO16 智能邏輯控制系統** [來源：型錄-IOT控制系統(DO16).txt #段落 1]\n"
-            "2. **IAQS 多合一空氣品質監測器** [來源：型錄-多合一空氣品質監測器(IAQS).txt #段落 1]"
-            if "DO16" in u and "IAQS" in u
+            "1. **DO16 智能邏輯控制系統**：MOP 4,500，16 路繼電器控制 [來源：產品報價明細.txt #段落 1]\n"
+            "2. **IAQS 監測器**：MOP 3,200，支援 CO2/PM2.5 [來源：型錄-多合一空氣品質監測器(IAQS).txt #段落 1]"
+            if "MOP 4,500" in u and "16 路繼電器" in u and "CO2" in u
             else "目前記憶庫查無足夠資料"
         ),
     )
@@ -138,5 +151,5 @@ def test_kb_ai_first_retrieval_picks_product_brochures_for_company_products(
     for q in ("公司產品", "公司有甚麼產品他們的價格"):
         ans = kb.ask(q, user_role="public")
         assert ans.has_sufficient_evidence is True
-        assert ans.retrieval_mode == "AI 智能選檔搜尋"
-        assert "DO16" in ans.answer and "IAQS" in ans.answer
+        assert ans.retrieval_mode == "AI 多輪深度追查（2 輪）"
+        assert "MOP 4,500" in ans.answer and "CO2" in ans.answer
