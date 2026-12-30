@@ -304,6 +304,32 @@ class AISearchService:
             pass
         return hits
 
+    def _ai_suggest_followup_query(self, query: str, hits: List[SearchHit]) -> str:
+        """Let AI inspect Round-1 search hits and optionally propose 1 follow-up query to dig deeper."""
+        if not self.llm.is_live or not hits:
+            return ""
+        preview = "\n".join(
+            f"- [{h.source_label}] {h.title}: {h.snippet[:100]}" for h in hits[:8]
+        )
+        sys_p = (
+            "你是企業 AI 搜尋追查助手。你剛看完第 1 輪搜尋結果，請判斷是否需要再追查一次：\n"
+            "如果結果中提到某個具體型號、客戶、專案或關聯文件，且追查該詞能補齊答案，請回傳一個簡短 `followup_query`；\n"
+            "若第 1 輪資料已足夠完整回答問題，請回傳空字串 \"\"。\n"
+            '只輸出 JSON：{"followup_query": ""}'
+        )
+        try:
+            data = self.llm.complete_json(
+                sys_p,
+                f"原始問題：{query}\n\n第 1 輪結果：\n{preview}",
+                max_retries=1,
+            )
+            fq = str(data.get("followup_query") or "").strip() if isinstance(data, dict) else ""
+            if fq and fq.lower() != query.lower() and len(fq) <= 40:
+                return fq
+        except Exception:
+            pass
+        return ""
+
     def search(
         self,
         query: str,
@@ -317,27 +343,38 @@ class AISearchService:
         if not q:
             return AISearchResult(query="", ai_answer="請先輸入您想搜尋的關鍵詞或問題。", searched_at=now_str)
 
-        terms = _extract_query_terms(q)
-        all_hits: List[SearchHit] = []
-        counts = {"local_file": 0, "workbench_db": 0, "web": 0}
+        folders = [Path(p) for p in local_folders] if local_folders else self.default_local_folders()
 
-        if search_local:
-            folders = [Path(p) for p in local_folders] if local_folders else self.default_local_folders()
-            local_hits = self._search_local_files(q, terms, folders)
-            counts["local_file"] = len(local_hits)
-            all_hits.extend(local_hits)
+        def _run_one_pass(pass_q: str, web_limit: int) -> List[SearchHit]:
+            pass_terms = _extract_query_terms(pass_q)
+            found: List[SearchHit] = []
+            if search_local:
+                found.extend(self._search_local_files(pass_q, pass_terms, folders))
+            if search_db:
+                found.extend(self._search_workbench_db(pass_q, pass_terms))
+            if search_web:
+                found.extend(self._search_web(pass_q, max_results=web_limit))
+            return found
 
-        if search_db:
-            db_hits = self._search_workbench_db(q, terms)
-            counts["workbench_db"] = len(db_hits)
-            all_hits.extend(db_hits)
-
-        if search_web:
-            web_hits = self._search_web(q, max_results=8)
-            counts["web"] = len(web_hits)
-            all_hits.extend(web_hits)
-
+        all_hits = _run_one_pass(q, web_limit=8)
         all_hits.sort(key=lambda h: h.score, reverse=True)
+
+        # Autonomous Round 2: if AI sees leads in Round 1 worth digging into, run 1 follow-up pass
+        followup_q = self._ai_suggest_followup_query(q, all_hits[:8])
+        if followup_q:
+            seen_keys = {(h.source_type, h.title, h.location) for h in all_hits}
+            for extra in _run_one_pass(followup_q, web_limit=5):
+                k = (extra.source_type, extra.title, extra.location)
+                if k not in seen_keys:
+                    seen_keys.add(k)
+                    all_hits.append(extra)
+            all_hits.sort(key=lambda h: h.score, reverse=True)
+
+        counts = {
+            "local_file": sum(1 for h in all_hits if h.source_type == "local_file"),
+            "workbench_db": sum(1 for h in all_hits if h.source_type == "workbench_db"),
+            "web": sum(1 for h in all_hits if h.source_type == "web"),
+        }
         top_hits = all_hits[:30]
 
         # Synthesize grounded AI answer
@@ -346,19 +383,20 @@ class AISearchService:
         elif self.llm.is_live:
             ctx_lines = [
                 f"{i}. [{h.source_label}] {h.title} — {h.snippet}（位置：{h.location}）"
-                for i, h in enumerate(top_hits[:12], start=1)
+                for i, h in enumerate(top_hits[:16], start=1)
             ]
             sys_p = (
                 "你是企業 AI 萬能搜尋助手。請嚴格根據下方搜尋到的本機文件、系統資料與網頁線索，"
                 "用繁體中文條列（使用 Markdown 編號清單 `1.` `2.` `3.`，每點限 1 句精簡重點）直接回答使用者需求，"
                 "網頁來源請用 `[開啟原文](網址)`、本機檔案請附完整路徑（讓使用者可直接點擊），絕不編造未出現的資料。"
             )
+            followup_hint = f"\n（已自動追查關聯關鍵詞：「{followup_q}」）" if followup_q else ""
             try:
                 ai_answer = self.llm.chat(
                     sys_p,
-                    f"使用者搜尋需求：{q}\n\n搜尋結果線索：\n" + "\n".join(ctx_lines),
+                    f"使用者搜尋需求：{q}{followup_hint}\n\n搜尋結果線索：\n" + "\n".join(ctx_lines),
                     temperature=0.2,
-                    max_tokens=600,
+                    max_tokens=750,
                 )
             except Exception:
                 ai_answer = self._fallback_summary(q, top_hits, counts)

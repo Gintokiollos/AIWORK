@@ -71,3 +71,27 @@ def test_ai_search_web_calls_adapter_search(tmp_path: Path) -> None:
     res = svc.search("澳門 環保節能 補助 招標", search_local=False, search_db=False, search_web=True)
     assert res.counts["web"] == 1
     assert res.hits[0].open_target == "https://www.dspa.gov.mo/subsidy"
+
+
+def test_ai_search_autonomous_followup_discovers_linked_doc(tmp_path: Path, monkeypatch) -> None:
+    db = WorkbenchDB(tmp_path / "search_hop2.db")
+    cfg = AppConfig(ai_mode="auto", llm_api_key="sk-test", llm_base_url="https://router.gpufree.cn/v1")
+    llm = LLMAdapter(cfg)
+    svc = AISearchService(db, llm, cfg)
+
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    (docs_dir / "價目表.txt").write_text("產品報價：DO16 控制器 MOP 4,500", encoding="utf-8")
+    (docs_dir / "DO16_規格書.txt").write_text("DO16 支援 16 路繼電器控制，工作電壓 24V DC。", encoding="utf-8")
+
+    # Round 1 hits 價目表.txt -> AI sees DO16 and autonomously suggests follow-up "DO16"
+    monkeypatch.setattr(llm, "complete_json", lambda _s, _u, **_kw: {"followup_query": "DO16"})
+    monkeypatch.setattr(
+        llm,
+        "chat",
+        lambda _s, u, **_kw: "已整合價目表與 DO16 規格書（24V DC / MOP 4,500）" if "24V DC" in u else "缺少規格",
+    )
+
+    res = svc.search("價目表", search_local=True, search_db=False, search_web=False, local_folders=[docs_dir])
+    assert res.counts["local_file"] == 2
+    assert "24V DC" in res.ai_answer

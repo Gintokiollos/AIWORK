@@ -302,13 +302,29 @@ class WorkspaceMemoryService:
         digest = self.build_context_digest()
 
         if self.llm.is_live and q:
+            extra_kb_block = ""
+            if snap.get("counts", {}).get("kb_docs", 0) > 0:
+                try:
+                    from services.knowledge_base import KnowledgeBaseService
+
+                    kb_chunks, _hops = KnowledgeBaseService(self.db, self.llm)._ai_retrieve_relevant_chunks(
+                        q, user_role="admin", max_docs=4, max_chunks=8
+                    )
+                    if kb_chunks:
+                        extra_kb_block = "\n\n【AI 自主追查到的知識庫原文片段】\n" + "\n".join(
+                            f"- {c.citation_tag}：{' '.join(c.content.split())[:220]}"
+                            for c in kb_chunks
+                        )
+                except Exception:
+                    pass
             sys_prompt = (
-                "你是這家公司的 AI 數據管家，已學習系統內所有模組（物資清點、外勤派班、人力資源、報價、監控、知識庫與紀錄）的真實數據。"
-                "請嚴格根據下方數據快照用簡潔繁體中文回答使用者問題，不要編造不存在的數字。"
+                "你是這家公司的 AI 數據管家，已學習系統內所有模組（物資清點、外勤派班、人力資源、報價、監控、知識庫與紀錄）的真實數據，"
+                "並可自主進一步調閱知識庫內文。"
+                "請嚴格根據下方數據快照與追查到的原文，用簡潔繁體中文回答使用者問題，不要編造不存在的數字。"
                 "如果使用者詢問某個文件、報表或資料夾在哪裡，請務必附上完整本機 Windows 路徑，讓系統自動轉成可點擊開啟的超連結。"
             )
             try:
-                return self.llm.chat(sys_prompt, f"{digest}\n\n使用者問題：{q}", temperature=0.2)
+                return self.llm.chat(sys_prompt, f"{digest}{extra_kb_block}\n\n使用者問題：{q}", temperature=0.2)
             except Exception:
                 pass
 
