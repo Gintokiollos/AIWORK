@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import re
 import shutil
 from dataclasses import asdict, dataclass, field
@@ -571,9 +572,12 @@ class DocOrganizerService:
         analyzed_items: Optional[List[DocOrganizeItem]] = None,
     ) -> Dict[str, Any]:
         """Interpret natural-language file request and invoke preset sandboxed file tools."""
-        root = Path(target_root)
-        root.mkdir(parents=True, exist_ok=True)
         paths = [Path(p) for p in file_paths if Path(p).exists() and Path(p).is_file()]
+        if paths and any(k in (command or "") for k in ("原地", "原資料夾", "原文件夾", "同目錄")):
+            root = paths[0].parent
+        else:
+            root = Path(target_root)
+        root.mkdir(parents=True, exist_ok=True)
         items_by_path: Dict[str, DocOrganizeItem] = {
             str(Path(it.source_path).resolve()): it for it in (analyzed_items or [])
         }
