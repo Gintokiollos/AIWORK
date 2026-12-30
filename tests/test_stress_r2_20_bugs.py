@@ -302,13 +302,18 @@ def test_r2_m1_and_l1_search_does_not_cache_partial_429_and_rejects_evilbing(mon
     def _flaky_bing(query, keywords, limit, channel_label="新聞動態", web_mode=False):
         if channel_label == "公開標書" and attempt["n"] == 1:
             raise urllib.error.HTTPError("https://www.bing.com", 429, "Too Many Requests", {}, None)
+        url = (
+            "https://www.dsop.gov.mo/tender/1"
+            if channel_label == "公開標書"
+            else f"https://example.com/{channel_label}"
+        )
         return [
             WebSearchItem(
                 title=f"{channel_label}項目",
                 source="測試網",
                 published_date="2026-06-01",
                 snippet="節能",
-                url=f"https://example.com/{channel_label}",
+                url=url,
                 channel=channel_label,
                 matched_keyword="節能",
             )
@@ -318,6 +323,7 @@ def test_r2_m1_and_l1_search_does_not_cache_partial_429_and_rejects_evilbing(mon
         raise urllib.error.HTTPError("https://news.google.com", 429, "Too Many Requests", {}, None)
 
     monkeypatch.setattr(adapter, "_fetch_bing_rss", _flaky_bing)
+    monkeypatch.setattr(adapter, "_fetch_duckduckgo_html", lambda *a, **kw: [])
     monkeypatch.setattr(adapter, "_fetch_google_news_rss", _fail_gnews)
     monkeypatch.setattr(adapter, "_fetch_wikipedia_zh", lambda *a, **kw: [])
 
