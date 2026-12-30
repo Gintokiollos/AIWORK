@@ -92,3 +92,18 @@ def test_filter_live_items_blocks_google_sorry_and_gnews_wrappers_without_probin
     assert tok.startswith("CBMi")
     decoded = _try_decode_gnews_url_offline(f"https://news.google.com/rss/articles/{tok}")
     assert decoded == "https://www.dsop.gov.mo/tender"
+
+
+def test_target_sites_strict_domain_filter_and_ddg_unwrap() -> None:
+    from core.web_search_adapter import _matches_target_sites, _unwrap_ddg_url
+
+    macau_sites = ["dsop.gov.mo", "iam.gov.mo", "dsscu.gov.mo", "bo.io.gov.mo", "gcs.gov.mo"]
+    assert _matches_target_sites("https://www.dsop.gov.mo/tender/2026", macau_sites) is True
+    assert _matches_target_sites("https://bo.io.gov.mo/bo/ii/2026/01/", macau_sites) is True
+    assert _matches_target_sites("https://www.gov.mo/zh-hant/news/1290210/", macau_sites) is True
+    # Unrelated Microsoft/forum noise MUST be rejected when target_sites are set
+    assert _matches_target_sites("https://support.microsoft.com/en-us/windows", macau_sites) is False
+    assert _matches_target_sites("https://www.elevenforum.com/t/123", macau_sites) is False
+
+    ddg_href = "//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.dsop.gov.mo%2Fpublic%2Ftraf&rut=abc"
+    assert _unwrap_ddg_url(ddg_href) == "https://www.dsop.gov.mo/public/traf"
