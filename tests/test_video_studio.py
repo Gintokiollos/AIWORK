@@ -65,3 +65,20 @@ def test_video_studio_timeout_and_malformed_api_gracefully_degrade(
     res_bad = svc_bad.generate_or_export_video(meta, scenes, output_dir=tmp_path)
     assert res_bad.status == "error_degraded"
     assert Path(res_bad.pack_md_path).exists()
+
+
+def test_video_adapter_resolution_selector_sets_low_cost_480p_and_720p_payloads(mock_config: AppConfig) -> None:
+    adapter = VideoAdapter(mock_config)
+    c480 = adapter._build_candidates(
+        "https://router.gpufree.cn/v1", "doubao-seedance-2-5-260628", "test", 5, "9:16", resolution="480p"
+    )
+    ark_480 = dict(c480[0][2])
+    gen_480 = dict(c480[1][2])
+    assert ark_480["resolution"] == "480p"
+    assert gen_480["resolution"] == "480p" and gen_480["size"] == "480x854"
+
+    c1080 = adapter._build_candidates(
+        "https://router.gpufree.cn/v1", "doubao-seedance-2-5-260628", "test", 5, "16:9", resolution="1080p"
+    )
+    assert c1080[0][2]["resolution"] == "1080p"
+    assert c1080[1][2]["size"] == "1920x1080"

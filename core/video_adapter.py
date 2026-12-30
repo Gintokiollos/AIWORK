@@ -199,9 +199,22 @@ class VideoAdapter:
         duration_sec: int,
         aspect_ratio: str,
         ref_image_uri: str = "",
+        resolution: str = "480p",
     ) -> List[tuple[str, str, Dict[str, Any]]]:
         clean_ratio = aspect_ratio if aspect_ratio in ("9:16", "16:9", "1:1") else "9:16"
-        size_str = "720x1280" if clean_ratio == "9:16" else ("1280x720" if clean_ratio == "16:9" else "1024x1024")
+        clean_res = resolution.lower().strip() if str(resolution or "").lower().strip() in ("480p", "720p", "1080p") else "480p"
+        size_map = {
+            ("480p", "9:16"): "480x854",
+            ("480p", "16:9"): "854x480",
+            ("480p", "1:1"): "480x480",
+            ("720p", "9:16"): "720x1280",
+            ("720p", "16:9"): "1280x720",
+            ("720p", "1:1"): "720x720",
+            ("1080p", "9:16"): "1080x1920",
+            ("1080p", "16:9"): "1920x1080",
+            ("1080p", "1:1"): "1080x1080",
+        }
+        size_str = size_map[(clean_res, clean_ratio)]
         dur = max(4, min(12, int(duration_sec or 5)))
 
         ark_content: List[Dict[str, Any]] = [{"type": "text", "text": prompt_text}]
@@ -211,6 +224,7 @@ class VideoAdapter:
             "model": model,
             "content": ark_content,
             "ratio": clean_ratio,
+            "resolution": clean_res,
             "duration": dur,
         }
 
@@ -220,6 +234,7 @@ class VideoAdapter:
             "duration": dur,
             "aspect_ratio": clean_ratio,
             "ratio": clean_ratio,
+            "resolution": clean_res,
             "size": size_str,
         }
         if ref_image_uri:
@@ -326,6 +341,7 @@ class VideoAdapter:
         dest_mp4: Path,
         ref_image_path: Optional[Path] = None,
         shot_label: str = "",
+        resolution: str = "480p",
         progress_cb: Optional[Callable[[int, int, str], None]] = None,
         cancel_check: Optional[Callable[[], bool]] = None,
     ) -> tuple[str, str, Optional[Path]]:
@@ -390,7 +406,9 @@ class VideoAdapter:
         if not is_safe_http_url(base_url):
             raise ValueError("影片 API 網址僅允許 http:// 或 https:// 協定")
 
-        candidates = self._build_candidates(base_url, model, prompt_text, duration_sec, aspect_ratio, ref_uri)
+        candidates = self._build_candidates(
+            base_url, model, prompt_text, duration_sec, aspect_ratio, ref_uri, resolution=resolution
+        )
         chosen_proto = ""
         chosen_endpoint = ""
         submit_data: Dict[str, Any] = {}
@@ -658,6 +676,7 @@ class VideoAdapter:
         generation_mode: str = "single",  # "single" | "per_shot"
         keyframe_paths: Optional[List[str]] = None,
         source_video_path: str = "",
+        resolution: str = "480p",
         progress_cb: Optional[Callable[[int, int, str], None]] = None,
         cancel_check: Optional[Callable[[], bool]] = None,
     ) -> VideoJobResult:
@@ -734,6 +753,7 @@ class VideoAdapter:
                                 aspect_ratio=aspect_ratio,
                                 dest_mp4=shot_dest,
                                 ref_image_path=ref_kf,
+                                resolution=resolution,
                                 shot_label=f"（第 {idx}/{total_shots} 幕 AI 生成）",
                                 progress_cb=progress_cb,
                                 cancel_check=cancel_check,
@@ -807,6 +827,7 @@ class VideoAdapter:
                         aspect_ratio=aspect_ratio,
                         dest_mp4=shot_dest,
                         ref_image_path=ref_kf,
+                        resolution=resolution,
                         shot_label=f"（第 {idx}/{total_shots} 幕）",
                         progress_cb=progress_cb,
                         cancel_check=cancel_check,
@@ -860,6 +881,7 @@ class VideoAdapter:
                 aspect_ratio=aspect_ratio,
                 dest_mp4=final_mp4,
                 ref_image_path=ref_kf,
+                resolution=resolution,
                 progress_cb=progress_cb,
                 cancel_check=cancel_check,
             )

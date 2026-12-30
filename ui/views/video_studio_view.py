@@ -95,12 +95,16 @@ class VideoStudioView(BaseModuleView):
         self.style_combo = QComboBox()
         self.style_combo.addItems(["專業商務科技風", "簡潔產品實拍風", "節能環保紀實風", "教育訓練解說風"])
         self.short_aspect_combo = QComboBox()
-        self.short_aspect_combo.addItem("豎屏短片 9:16 (720×1280)", "9:16")
-        self.short_aspect_combo.addItem("橫屏短片 16:9 (1280×720)", "16:9")
-        self.short_aspect_combo.addItem("方形 1:1 (720×720)", "1:1")
+        self.short_aspect_combo.addItem("豎屏短片 9:16", "9:16")
+        self.short_aspect_combo.addItem("橫屏短片 16:9", "16:9")
+        self.short_aspect_combo.addItem("方形 1:1", "1:1")
+        self.resolution_combo = QComboBox()
+        self.resolution_combo.addItem("480p 省錢標準（約省 55% 費用）", "480p")
+        self.resolution_combo.addItem("720p 高清（平衡畫質與費用）", "720p")
+        self.resolution_combo.addItem("1080p 超清（費用最高）", "1080p")
         self.gen_mode_combo = QComboBox()
-        self.gen_mode_combo.addItem("逐幕調用 AI 模型並拼接（多鏡頭）", "per_shot")
         self.gen_mode_combo.addItem("合併分鏡單次生成（快速省額度）", "single")
+        self.gen_mode_combo.addItem("逐幕調用 AI 模型並拼接（多鏡頭）", "per_shot")
         self.brief_edit = QTextEdit()
         self.brief_edit.setMinimumHeight(90)
         self.brief_edit.setPlaceholderText("可貼上產品簡介，或從「標書情報」點擊「一鍵轉 AI 短片」自動帶入整理內容")
@@ -110,6 +114,7 @@ class VideoStudioView(BaseModuleView):
         form.addRow("總片長(秒)：", self.duration_spin)
         form.addRow("視覺風格：", self.style_combo)
         form.addRow("輸出比例：", self.short_aspect_combo)
+        form.addRow("影片清晰度：", self.resolution_combo)
         form.addRow("AI 生成方式：", self.gen_mode_combo)
         form.addRow("素材／簡介：", self.brief_edit)
         left_lay.addLayout(form, 1)
@@ -593,7 +598,8 @@ class VideoStudioView(BaseModuleView):
             "style": self.style_combo.currentText(),
         }
         aspect = str(self.short_aspect_combo.currentData() or "9:16")
-        gen_mode = str(self.gen_mode_combo.currentData() or "per_shot")
+        resolution = str(self.resolution_combo.currentData() or "480p")
+        gen_mode = str(self.gen_mode_combo.currentData() or "single")
         kfs = list(self._current_media_pkg.keyframe_paths) if self._current_media_pkg else []
         src_vid = self._current_media_pkg.primary_video_path if self._current_media_pkg else ""
         self.run_in_background(
@@ -605,6 +611,7 @@ class VideoStudioView(BaseModuleView):
             generation_mode=gen_mode,
             keyframe_paths=kfs,
             source_video_path=src_vid,
+            resolution=resolution,
             on_success=self._on_video_done,
             on_error=lambda err: show_friendly_error(self, "AI 影片生成失敗", err),
         )

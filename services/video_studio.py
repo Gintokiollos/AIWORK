@@ -190,6 +190,7 @@ class VideoStudioService:
         generation_mode: str = "single",
         keyframe_paths: Optional[List[str]] = None,
         source_video_path: str = "",
+        resolution: str = "480p",
         progress_cb: Optional[Callable[[int, int, str], None]] = None,
         cancel_check: Optional[Callable[[], bool]] = None,
     ) -> VideoJobResult:
@@ -206,6 +207,7 @@ class VideoStudioService:
             generation_mode=generation_mode,
             keyframe_paths=keyframe_paths,
             source_video_path=source_video_path,
+            resolution=resolution,
             progress_cb=progress_cb,
             cancel_check=cancel_check,
         )
