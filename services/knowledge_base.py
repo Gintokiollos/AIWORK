@@ -589,6 +589,61 @@ class KnowledgeBaseService:
         scored.sort(key=lambda x: x.score, reverse=True)
         return scored[:top_k], retrieval_mode
 
+    def _try_answer_catalog_count(
+        self, question: str, user_role: str
+    ) -> Optional[KnowledgeAnswer]:
+        """Answer file-counting / listing questions directly from kb_documents for 100% accuracy."""
+        q = (question or "").strip()
+        if not re.search(r"(?:有多少|多少|幾份|幾個|幾本|幾筆|有哪些|列出|清單|一共|總共)", q):
+            return None
+        allowed = self.allowed_roles_for(user_role)
+        docs = [d for d in self.db.list_kb_documents() if d.get("access_role") in allowed]
+        if not docs:
+            return None
+
+        # Strip boilerplate question words to isolate optional filename filter (e.g. "型錄", "報價", "合約")
+        target = re.sub(
+            r"(?:請問|幫我查|幫我找|查詢|知識庫|記憶庫|系統|目前|裡面|裏面|之中|裡|裏|中|一共有|一共|總共有|總共|共有|有|多少|幾份|幾個|幾本|幾筆|份|個|本|筆|有哪些|列出|清單|全部|所有|文件|檔案|資料|呢|嗎|[？?。，,！!\s])+",
+            "",
+            q,
+        ).strip()
+
+        if target:
+            matched = [d for d in docs if target.lower() in str(d.get("filename") or "").lower()]
+            if not matched:
+                return None  # Let normal chunk retrieval handle content-level counting (e.g. "有多少個感測器")
+            header = f"知識庫中共有 **{len(matched)} 份**符合「{target}」的文件："
+        else:
+            matched = docs
+            header = f"知識庫中目前共有 **{len(matched)} 份**文件："
+
+        lines = [header, ""]
+        cites: List[RetrievedChunk] = []
+        for idx, d in enumerate(matched, start=1):
+            fname = str(d.get("filename") or "")
+            cnt = int(d.get("chunk_count") or 0)
+            lines.append(f"{idx}. **{fname}**（{cnt} 個片段）")
+            cites.append(
+                RetrievedChunk(
+                    chunk_id=int(d["doc_id"]),
+                    filename=fname,
+                    chunk_index=0,
+                    page_or_section="文件目錄",
+                    access_role=str(d.get("access_role") or "public"),
+                    content=f"已索引文件：{fname}（共 {cnt} 個片段）",
+                    score=1.0,
+                )
+            )
+        return KnowledgeAnswer(
+            question=question,
+            user_role=user_role,
+            has_sufficient_evidence=True,
+            answer="\n".join(lines),
+            citations=cites,
+            candidate_files=[c.filename for c in cites[:5]],
+            retrieval_mode="文件目錄精準統計",
+        )
+
     def ask(
         self,
         question: str,
@@ -601,6 +656,10 @@ class KnowledgeBaseService:
             raise InterruptedError("使用者已取消知識庫查詢")
         if progress_cb:
             progress_cb(1, 2, "正在依權限過濾並檢索公司記憶庫…")
+
+        catalog_ans = self._try_answer_catalog_count(question, user_role)
+        if catalog_ans is not None:
+            return catalog_ans
 
         hits, mode = self.retrieve(question, user_role=user_role, top_k=top_k)
         candidate_files = list(dict.fromkeys(h.filename for h in hits if h.score > 0))
@@ -665,11 +724,15 @@ class KnowledgeBaseService:
 
     @staticmethod
     def _extractive_answer(chunks: List[RetrievedChunk]) -> str:
-        lines = ["根據公司記憶庫檢索結果，整理重點如下："]
-        for ch in chunks[:3]:
-            snippet = re.sub(r"^#+\s*", "", ch.content, flags=re.MULTILINE)
-            snippet = re.sub(r"\s+", " ", snippet).strip()
-            if len(snippet) > 180:
-                snippet = snippet[:180] + "…"
-            lines.append(f"• {snippet} {ch.citation_tag}")
+        lines = ["根據公司記憶庫檢索結果，整理重點如下：", ""]
+        for idx, ch in enumerate(chunks[:3], start=1):
+            snippet = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", ch.content)
+            snippet = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", snippet)
+            snippet = re.sub(r"^#+\s*", "", snippet, flags=re.MULTILINE)
+            snippet = re.sub(r"[*`]+", "", snippet)
+            snippet = re.sub(r"\s*\|\s*", " · ", snippet)
+            snippet = re.sub(r"\s+", " ", snippet).strip(" ·")
+            if len(snippet) > 150:
+                snippet = snippet[:150].rstrip() + "…"
+            lines.append(f"{idx}. {snippet} **{ch.citation_tag}**")
         return "\n".join(lines)

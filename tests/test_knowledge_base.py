@@ -63,3 +63,36 @@ def test_knowledge_base_citations_and_role_isolation(
     assert ans_refuse.has_sufficient_evidence is False
     assert "查無足夠資料" in ans_refuse.answer
     assert len(ans_refuse.citations) == 0
+
+
+def test_kb_catalog_counting_and_clean_extractive_markdown(tmp_path: Path) -> None:
+    from core.config import AppConfig
+    from core.db import WorkbenchDB
+    from core.llm_adapter import LLMAdapter
+    from services.knowledge_base import KnowledgeBaseService
+
+    db = WorkbenchDB(tmp_path / "kb_count.db")
+    cfg = AppConfig(ai_mode="mock")
+    kb = KnowledgeBaseService(db, LLMAdapter(cfg))
+
+    f1 = tmp_path / "型錄-IOT控制系統.txt"
+    f1.write_text("IOT 智能邏輯控制系統 DO16 規格與接線說明。", encoding="utf-8")
+    f2 = tmp_path / "型錄-多合一空氣品質監測器.txt"
+    f2.write_text("IAQS 室內空氣品質監測器，支援 CO2 與 PM2.5 偵測。", encoding="utf-8")
+    f3 = tmp_path / "AIWORK_使用教學.md"
+    f3.write_text("# 教學\n![預覽圖](images/07_kb.png) **① 點左邊** 支援 `.pdf` 與 | 表格 | 欄位 |", encoding="utf-8")
+
+    kb.index_files([(f1, "public"), (f2, "public"), (f3, "public")])
+
+    # Exact count of 型錄 files
+    ans = kb.ask("知識庫中一共有多少型錄", user_role="public")
+    assert ans.has_sufficient_evidence is True
+    assert "2 份" in ans.answer
+    assert "型錄-IOT控制系統.txt" in ans.answer
+    assert "型錄-多合一空氣品質監測器.txt" in ans.answer
+    assert "AIWORK_使用教學.md" not in ans.answer
+
+    # Extractive fallback strips raw markdown image syntax
+    ans2 = kb.ask("教學 支援 pdf", user_role="public")
+    assert "![預覽圖]" not in ans2.answer
+    assert "images/07_kb.png" not in ans2.answer

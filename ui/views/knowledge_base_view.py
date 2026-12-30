@@ -434,7 +434,10 @@ class KnowledgeBaseView(BaseModuleView):
         flag = "已找到足夠依據" if ans.has_sufficient_evidence else "查無足夠資料（拒答保護）"
         mode_zh = "語意＋全文混合搜尋" if "Embedding" in ans.retrieval_mode else "內建全文搜尋"
         self.meta_label.setText(f"搜尋方式：{mode_zh} ｜ 判定：{flag}")
-        self.answer_browser.setPlainText(ans.answer)
+        self.answer_browser.document().setDefaultStyleSheet(
+            "body { line-height: 1.65; } li { margin-bottom: 6px; }"
+        )
+        self.answer_browser.setMarkdown(ans.answer)
         self.cite_table.setRowCount(len(ans.citations))
         for r, c in enumerate(ans.citations):
             self.cite_table.setItem(r, 0, QTableWidgetItem(c.filename))
