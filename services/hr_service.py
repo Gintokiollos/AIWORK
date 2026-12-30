@@ -288,6 +288,13 @@ class HRService:
             writer.writerow(headers)
             for e in emps:
                 writer.writerow([_safe_csv_cell(e.get(k, "")) for k in fields])
+        self.db.log_task(
+            "人力資源管理",
+            f"匯出員工名冊 CSV（共 {len(emps)} 人）",
+            "完成",
+            f"已匯出 {len(emps)} 名員工資料",
+            str(output_path.resolve()),
+        )
         return output_path
 
     def import_employees_csv(self, csv_path: Path) -> int:
@@ -337,6 +344,13 @@ class HRService:
                 norm["emp_id"] = f"EMP-{idx:03d}"
             self.db.upsert_hr_employee(norm)
             count += 1
+        self.db.log_task(
+            "人力資源管理",
+            f"匯入員工名冊 CSV（{count} 人）",
+            "完成",
+            f"來源：{csv_path.name}",
+            str(csv_path.resolve()),
+        )
         return count
 
     # ---- Deterministic Payroll Calculation ----
@@ -393,6 +407,13 @@ class HRService:
                     net_pay=net,
                 )
             )
+        total_net = sum(r.net_pay for r in rows)
+        self.db.log_task(
+            "人力資源管理",
+            f"薪資試算（{month_ym}，{len(rows)} 人）",
+            "完成",
+            f"實發總計 {total_net:,.2f}",
+        )
         return rows
 
     def export_payroll_report(
@@ -489,11 +510,17 @@ td:nth-child(1),td:nth-child(2),td:nth-child(3){{text-align:left;}}
                     user_prompt=prompt,
                 )
                 if resp and resp.strip():
+                    self.db.log_task(
+                        "人力資源管理",
+                        f"AI 生成職位說明書：{job_title}",
+                        "完成",
+                        f"部門：{department}",
+                    )
                     return resp.strip()
             except Exception:
                 pass
 
-        return (
+        draft = (
             f"【職位說明書（草稿－待主管確認）】\n"
             f"公司：{comp}｜部門：{department}｜職位：{job_title}\n\n"
             f"一、崗位職責\n"
@@ -511,6 +538,13 @@ td:nth-child(1),td:nth-child(2),td:nth-child(3){{text-align:left;}}
             f"4. 面對客戶或業主臨時變更需求時，您會如何回報與協作？\n"
             f"5. 您對本崗位未來 1 年的期望薪資與發展目標是什麼？"
         )
+        self.db.log_task(
+            "人力資源管理",
+            f"AI 生成職位說明書：{job_title}",
+            "完成",
+            f"部門：{department}",
+        )
+        return draft
 
     def screen_resumes(
         self,
@@ -596,6 +630,12 @@ td:nth-child(1),td:nth-child(2),td:nth-child(3){{text-align:left;}}
                 )
             )
         results.sort(key=lambda r: r.score, reverse=True)
+        self.db.log_task(
+            "人力資源管理",
+            f"AI 履歷篩選：{job_title}（{len(results)} 份）",
+            "完成",
+            f"最高分：{results[0].name} ({results[0].score}分)" if results else "無有效履歷",
+        )
         return results
 
     def screen_resume_files(

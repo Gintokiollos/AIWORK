@@ -142,10 +142,18 @@ class ImageFinderView(BaseModuleView):
             SUPPORTED_DRAWING_EXTENSIONS,
             placeholder="將現場巡查照片、PDF 工程圖或 CAD (.dxf)\n拖曳至此處，或點擊下方「匯入圖檔…」",
         )
-        self.img_list.files_changed.connect(
-            lambda files: self.emit_count_summary(f"待篩選圖片：{len(files)} 張")
-        )
+        self.img_list.files_changed.connect(self._on_input_files_changed)
+        self.img_list.currentRowChanged.connect(self._on_input_file_selected)
         l_lay.addWidget(self.img_list, 1)
+
+        self.input_preview_lbl = QLabel("選取或拖入圖片即可即時預覽")
+        self.input_preview_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.input_preview_lbl.setFixedHeight(150)
+        self.input_preview_lbl.setStyleSheet(
+            "border: 1px solid #cbd5e1; border-radius: 6px; background: #1e293b; color: #cbd5e1; font-size: 9pt;"
+        )
+        l_lay.addWidget(self.input_preview_lbl)
+
         l_btns = QHBoxLayout()
         btn_add = QPushButton("匯入圖片…")
         btn_add.clicked.connect(self.on_import_action)
@@ -238,6 +246,43 @@ class ImageFinderView(BaseModuleView):
         self.btn_toggle_right.setText("收合預覽覆核" if show else "顯示預覽覆核")
         if show:
             self.splitter.setSizes([225, 565, 335])
+
+    def _on_input_files_changed(self, files: list[Path]) -> None:
+        self.emit_count_summary(f"待篩選圖片：{len(files)} 張")
+        if not files:
+            self.input_preview_lbl.setPixmap(QPixmap())
+            self.input_preview_lbl.setText("選取或拖入圖片即可即時預覽")
+            return
+        # Auto-preview the newest dropped/added file immediately so user sees what they added
+        target_row = self.img_list.currentRow()
+        if target_row < 0 or target_row >= len(files):
+            target_row = len(files) - 1
+            self.img_list.setCurrentRow(target_row)
+        self._show_input_preview(files[target_row])
+
+    def _on_input_file_selected(self, row: int) -> None:
+        files = self.img_list.get_files()
+        if 0 <= row < len(files):
+            self._show_input_preview(files[row])
+
+    def _show_input_preview(self, path: Path) -> None:
+        if not path.exists():
+            self.input_preview_lbl.setPixmap(QPixmap())
+            self.input_preview_lbl.setText(f"找不到檔案：{path.name}")
+            return
+        pm = QPixmap(str(path))
+        if not pm.isNull():
+            scaled = pm.scaled(
+                max(180, self.input_preview_lbl.width() - 8),
+                142,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            self.input_preview_lbl.setPixmap(scaled)
+            self.input_preview_lbl.setToolTip(f"{path.name}\n{path}")
+        else:
+            self.input_preview_lbl.setPixmap(QPixmap())
+            self.input_preview_lbl.setText(f"已載入：{path.name}\n（{path.suffix.upper().lstrip('.')} 圖檔，分析時將自動轉圖）")
 
     def _apply_table_widths(self, font_pt: int) -> None:
         scale = max(1.0, font_pt / 11.0)

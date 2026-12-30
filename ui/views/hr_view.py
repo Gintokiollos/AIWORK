@@ -625,7 +625,14 @@ class HRView(BaseModuleView):
     def _on_add_employee(self) -> None:
         dlg = _EmployeeDialog(parent=self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
-            self.service.db.upsert_hr_employee(dlg.get_data())
+            data = dlg.get_data()
+            self.service.db.upsert_hr_employee(data)
+            self.service.db.log_task(
+                "人力資源管理",
+                f"新增員工：{data.get('name', '')} ({data.get('emp_id', '')})",
+                "完成",
+                f"部門：{data.get('department', '')}｜職位：{data.get('position', '')}",
+            )
             self.on_refresh()
             self.status_message.emit("已新增員工資料。")
 
@@ -640,7 +647,14 @@ class HRView(BaseModuleView):
         emp = item.data(Qt.ItemDataRole.UserRole)
         dlg = _EmployeeDialog(emp=emp, parent=self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
-            self.service.db.upsert_hr_employee(dlg.get_data())
+            data = dlg.get_data()
+            self.service.db.upsert_hr_employee(data)
+            self.service.db.log_task(
+                "人力資源管理",
+                f"更新員工資料：{data.get('name', '')} ({data.get('emp_id', '')})",
+                "完成",
+                f"狀態：{data.get('status', '')}｜部門：{data.get('department', '')}",
+            )
             self.on_refresh()
             self.status_message.emit("已更新員工資料。")
 
@@ -656,6 +670,12 @@ class HRView(BaseModuleView):
             self, "確認刪除", f"確定要刪除員工「{emp['name']} ({emp['emp_id']})」嗎？"
         ) == QMessageBox.StandardButton.Yes:
             self.service.db.delete_hr_employee(emp["emp_id"])
+            self.service.db.log_task(
+                "人力資源管理",
+                f"刪除員工：{emp['name']} ({emp['emp_id']})",
+                "完成",
+                f"原部門：{emp.get('department', '')}",
+            )
             self.on_refresh()
             self.status_message.emit(f"已刪除員工 {emp['name']}。")
 
@@ -684,7 +704,14 @@ class HRView(BaseModuleView):
             return
         dlg = _LeaveDialog(emps, parent=self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
-            self.service.db.add_hr_leave(dlg.get_data())
+            data = dlg.get_data()
+            self.service.db.add_hr_leave(data)
+            self.service.db.log_task(
+                "人力資源管理",
+                f"提交請假申請：{data.get('emp_name', '')}（{data.get('leave_type', '')}）",
+                "完成",
+                f"{data.get('start_date', '')} ~ {data.get('end_date', '')}（{data.get('days', '')} 天）",
+            )
             self.on_refresh()
             self.status_message.emit("已提交請假申請，等待主管審批。")
 
@@ -697,7 +724,14 @@ class HRView(BaseModuleView):
         if item is None:
             return
         leave_id = int(item.data(Qt.ItemDataRole.UserRole))
+        emp_lbl = self.leave_table.item(row, 1).text() if self.leave_table.item(row, 1) else f"#{leave_id}"
         self.service.db.update_hr_leave_status(leave_id, status)
+        self.service.db.log_task(
+            "人力資源管理",
+            f"請假審批：{emp_lbl} → {status}",
+            "完成",
+            f"請假單 #{leave_id} 狀態更新為 {status}",
+        )
         self.on_refresh()
         self.status_message.emit(f"請假單 #{leave_id} 已標記為「{status}」。")
 
@@ -822,6 +856,13 @@ class HRView(BaseModuleView):
         if item is None:
             return
         cid = int(item.data(Qt.ItemDataRole.UserRole))
+        cand_name = item.text()
         self.service.db.update_hr_candidate_status(cid, status)
+        self.service.db.log_task(
+            "人力資源管理",
+            f"候選人審核：{cand_name} → {status}",
+            "完成",
+            f"履歷編號 #{cid} 狀態更新為 {status}",
+        )
         self.on_refresh()
         self.status_message.emit(f"已更新候選人狀態為「{status}」。")
