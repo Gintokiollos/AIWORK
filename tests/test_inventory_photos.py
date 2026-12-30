@@ -78,3 +78,21 @@ def test_inventory_photos_reject_non_images_and_deduplicate_multi_item_batch(tmp
     # Manual attach with only invalid files raises ValueError
     with pytest.raises(ValueError):
         svc.attach_photos(int(updated[0]["item_id"]), [bad_exe, empty_jpg])
+
+
+def test_inventory_blocks_checkout_when_missing_or_insufficient_stock(tmp_path: Path) -> None:
+    db = WorkbenchDB(tmp_path / "inv_zero.db")
+    svc = InventoryService(db, llm=None, csv_path=tmp_path / "inventory" / "cleaning_inventory.csv")
+
+    # 1. Item does not exist -> blocked, MUST NOT create a 0-stock row
+    updated, _p, msg = svc.process_dialogue("皇朝廣場領用 5 瓶漂白水")
+    assert updated == []
+    assert "庫存不足" in msg or "尚無" in msg
+    assert svc.list_items() == []
+
+    # 2. Item has 3 bottles, trying to take 5 -> blocked, stock remains 3
+    svc.process_dialogue("進貨 3 瓶漂白水放總倉")
+    updated2, _p2, msg2 = svc.process_dialogue("皇朝廣場領用 5 瓶漂白水")
+    assert updated2 == []
+    assert "不足以領用" in msg2
+    assert svc.list_items()[0]["quantity"] == 3.0

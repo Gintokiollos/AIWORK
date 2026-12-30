@@ -334,6 +334,10 @@ class InventoryService:
 
         updated: List[Dict[str, Any]] = []
         summary_parts: List[str] = []
+        rejected_parts: List[str] = []
+        existing_map = {
+            str(it.get("name") or "").strip().lower(): it for it in self.list_items()
+        }
         for e in entries:
             mode = e["mode"]
             qty = float(e["qty"])
@@ -347,8 +351,18 @@ class InventoryService:
                     note=e["note"],
                     action="盤點",
                 )
+                existing_map[str(saved["name"]).strip().lower()] = saved
                 summary_parts.append(f"{saved['name']} 盤點為 {saved['quantity']:g}{saved['unit']}")
             elif mode == "out":
+                cur_it = existing_map.get(str(e["name"]).strip().lower())
+                if cur_it is None:
+                    rejected_parts.append(f"庫存中尚無「{e['name']}」，無法領用 {qty:g}{e['unit']}（請先入庫）")
+                    continue
+                cur_qty = float(cur_it.get("quantity") or 0.0)
+                if cur_qty <= 0 or cur_qty < qty:
+                    unit_disp = str(cur_it.get("unit") or e["unit"])
+                    rejected_parts.append(f"「{e['name']}」目前庫存 {cur_qty:g}{unit_disp}，不足以領用 {qty:g}{e['unit']}")
+                    continue
                 saved = self.db.adjust_inventory_item(
                     name=e["name"],
                     delta=-qty,
@@ -358,6 +372,7 @@ class InventoryService:
                     note=e["note"],
                     action="領用出庫",
                 )
+                existing_map[str(saved["name"]).strip().lower()] = saved
                 summary_parts.append(f"{saved['name']} -{qty:g}{saved['unit']}（餘 {saved['quantity']:g}）")
             else:
                 saved = self.db.adjust_inventory_item(
@@ -369,6 +384,7 @@ class InventoryService:
                     note=e["note"],
                     action="入庫",
                 )
+                existing_map[str(saved["name"]).strip().lower()] = saved
                 summary_parts.append(f"{saved['name']} +{qty:g}{saved['unit']}（現有 {saved['quantity']:g}）")
             updated.append(saved)
             try:
@@ -380,6 +396,9 @@ class InventoryService:
                 )
             except Exception:
                 pass
+
+        if not updated and rejected_parts:
+            return [], self.sync_csv(), "庫存不足，無法領用：" + "；".join(rejected_parts)
 
         attached_count = 0
         photo_err = ""
@@ -403,8 +422,9 @@ class InventoryService:
 
         csv_p = self.sync_csv()
         photo_note = f"（已匯入 {attached_count} 張照片）" if attached_count > 0 else photo_err
-        self.db.log_task("物資清點庫存", f"對話更新 {len(updated)} 項物資", "完成", "；".join(summary_parts) + photo_note, str(csv_p))
-        return updated, csv_p, f"已自動處理 {len(updated)} 項並同步 CSV{photo_note}：" + "、".join(summary_parts)
+        rej_note = f"；以下因庫存不足略過：{'；'.join(rejected_parts)}" if rejected_parts else ""
+        self.db.log_task("物資清點庫存", f"對話更新 {len(updated)} 項物資", "完成", "；".join(summary_parts) + photo_note + rej_note, str(csv_p))
+        return updated, csv_p, f"已自動處理 {len(updated)} 項並同步 CSV{photo_note}：" + "、".join(summary_parts) + rej_note
 
     def load_sample_data(self) -> Path:
         samples = [
