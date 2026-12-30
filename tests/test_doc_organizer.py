@@ -117,3 +117,31 @@ def test_llm_json_retry_recovers_from_malformed_output(mock_config: AppConfig, e
     assert item.category == "合約"
     assert item.suggested_name == "合約_NDA_2026.txt"
     assert len(item.summary_points) == 3
+
+
+def test_nl_organize_honors_explicit_windows_path_and_no_bogus_drive_folder(
+    mock_llm: LLMAdapter, tmp_path: Path
+):
+    src_dir = tmp_path / "inbox"
+    src_dir.mkdir()
+    f1 = src_dir / "a.txt"
+    f1.write_text("測試文件", encoding="utf-8")
+
+    custom_dir = tmp_path / "custom_target"
+    custom_dir.mkdir()
+    default_arch = tmp_path / "default_archives"
+
+    svc = DocOrganizerService(mock_llm)
+    # 1. Explicit Windows path in command must land inside custom_dir (NOT default_archives/C/...)
+    res = svc.execute_nl_organize_command(
+        f"在{custom_dir}新建一個文件夾並把待分配文檔放到當中",
+        [f1],
+        default_arch,
+    )
+    assert res["ok"] is True
+    assert not (default_arch / "C").exists() and not (default_arch / "D").exists()
+    assert any(p.name == "a.txt" for p in custom_dir.rglob("a.txt"))
+
+    # 2. _safe_target_subdir never turns "C:\...\sub" into "root/C/.../sub"
+    sub = svc._safe_target_subdir(custom_dir, str(custom_dir / "新建資料夾"))
+    assert sub == (custom_dir / "新建資料夾").resolve()
