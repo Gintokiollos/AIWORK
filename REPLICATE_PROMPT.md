@@ -7,11 +7,11 @@
 ## 執行模式選擇（請先依環境選擇）
 
 - **模式 A（優先，有網路可連 GitHub）**：
-  1. Clone 來源倉庫：`https://github.com/Gintokiollos/AIWORK.git`
+  1. Clone 來源倉庫：`https://github.com/triomate/AIWORK.git`
   2. 將 git remote `origin` 改指向使用者的新倉庫：`https://github.com/<新帳號>/<新倉庫名>.git`（若未提供請先詢問）。
   3. 自動改綁更新庫與手機端網址：
      - 修改 `core/version.py` 的 `DEFAULT_UPDATE_REPO = "<新帳號>/<新倉庫名>"`（桌面端「自動檢查更新」與外勤派班的「員工綁定 QR Code / 直連網址」皆自動讀取此值，指向 `https://<新帳號小寫>.github.io/<新倉庫名>/mobile.html`）。
-     - 同步更新 `ui/widgets/settings_dialog.py` 範例文字、`README.md`、`docs/index.html` 中指向 `Gintokiollos/AIWORK` 或 `gintokiollos.github.io/AIWORK` 的連結為新倉庫。
+     - 同步更新 `ui/widgets/settings_dialog.py` 範例文字、`README.md`、`docs/index.html` 中指向 `triomate/AIWORK` 或 `triomate.github.io/AIWORK` 的連結為新倉庫。
      - 若本機已有 `.env`，更新 `UPDATE_REPO=<新帳號>/<新倉庫名>`（切勿將 `.env` 提交至 git）。
   4. 執行 `python -m pytest -q --no-header -p no:cacheprovider` 確認全部測試 100% 通過。
   5. 提交（commit）並推送 `main` 分支到新倉庫，並協助於 GitHub Settings → Pages 開啟 `main` 分支 `/docs` 目錄。

@@ -257,7 +257,7 @@ class SettingsDialog(QDialog):
         upd_group = QGroupBox("遠端更新設定（GitHub Releases）")
         upd_form = QFormLayout(upd_group)
         self.update_repo_edit = QLineEdit(config.update_repo)
-        self.update_repo_edit.setPlaceholderText("例如：Gintokiollos/AIWORK")
+        self.update_repo_edit.setPlaceholderText("例如：triomate/AIWORK")
         self.update_token_edit = QLineEdit(config.update_github_token)
         self.update_token_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.update_token_edit.setPlaceholderText("公開倉庫留空即可；私有倉庫請填唯讀 Token（Contents: Read-only）")

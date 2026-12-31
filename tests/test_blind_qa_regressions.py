@@ -309,3 +309,12 @@ def test_hr_leave_dialog_rejects_end_before_start(monkeypatch):
     assert len(called) == 1
     assert dlg.result() == 0
     dlg.close()
+
+
+def test_config_auto_migrates_legacy_update_repo_to_triomate(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("UPDATE_REPO", raising=False)
+    env_f = tmp_path / ".env"
+    env_f.write_text("UPDATE_REPO=Gintokiollos/AIWORK\nCOMPANY_NAME=測試公司\n", encoding="utf-8")
+    cfg = AppConfig.load(env_path=env_f, force_mock=True)
+    assert cfg.update_repo == "triomate/AIWORK"
+

@@ -250,6 +250,10 @@ class AppConfig:
             return safe_float(get(key, str(default)), default=default, min_val=min_val, max_val=max_val)
 
         ai_mode = "mock" if force_mock else get("AI_MODE", "auto")
+        raw_update_repo = get("UPDATE_REPO", DEFAULT_UPDATE_REPO).strip()
+        migrated_legacy_repo = raw_update_repo.lower() == "gintokiollos/aiwork"
+        effective_update_repo = DEFAULT_UPDATE_REPO if migrated_legacy_repo else (raw_update_repo or DEFAULT_UPDATE_REPO)
+
         cfg = cls(
             ai_mode=ai_mode,
             llm_base_url=get("LLM_BASE_URL", "https://router.gpufree.cn/v1"),
@@ -270,7 +274,7 @@ class AppConfig:
             default_tax_rate=get_float("DEFAULT_TAX_RATE", 0.05, min_val=0.0, max_val=1.0),
             enable_web_search=get("ENABLE_WEB_SEARCH", "true").strip().lower() not in ("0", "false", "no", "off"),
             quote_template_path=get("QUOTE_TEMPLATE_PATH", ""),
-            update_repo=get("UPDATE_REPO", DEFAULT_UPDATE_REPO),
+            update_repo=effective_update_repo,
             update_github_token=get("UPDATE_GITHUB_TOKEN", ""),
             auto_check_updates=get("AUTO_CHECK_UPDATES", "true").strip().lower() not in ("0", "false", "no", "off"),
             industry_profile=get("INDUSTRY_PROFILE", "full").strip().lower() or "full",
@@ -289,16 +293,17 @@ class AppConfig:
             minimize_to_tray=get("MINIMIZE_TO_TRAY", "true").strip().lower() not in ("0", "false", "no", "off"),
             auto_start_on_boot=get("AUTO_START_ON_BOOT", "false").strip().lower() in ("1", "true", "yes", "on"),
         )
-        # Auto-migrate any plaintext API keys in the default runtime .env to DPAPI encrypted storage
+        # Auto-migrate plaintext API keys to DPAPI and legacy Gintokiollos/AIWORK UPDATE_REPO to triomate/AIWORK
+        needs_secret_migration = any(
+            file_values.get(k, "").strip() and not is_encrypted_secret(file_values.get(k, ""))
+            for k in SECRET_ENV_KEYS
+        )
         if (
             env_path is None
             and not force_mock
             and target.exists()
             and not os.environ.get("PYTEST_CURRENT_TEST")
-            and any(
-                file_values.get(k, "").strip() and not is_encrypted_secret(file_values.get(k, ""))
-                for k in SECRET_ENV_KEYS
-            )
+            and (needs_secret_migration or migrated_legacy_repo)
         ):
             try:
                 cfg.save_to_env(target)

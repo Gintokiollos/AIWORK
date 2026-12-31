@@ -32,7 +32,7 @@ import java.util.List;
  */
 public class MainActivity extends Activity {
 
-    private static final String MOBILE_APP_URL = "https://gintokiollos.github.io/AIWORK/mobile.html";
+    private static final String MOBILE_APP_URL = "https://triomate.github.io/AIWORK/mobile.html";
     private static final int REQ_FILE_CHOOSER = 1001;
     private static final int REQ_CAMERA_PERM = 1002;
 
@@ -108,7 +108,7 @@ public class MainActivity extends Activity {
                     Uri originUri = request.getOrigin();
                     boolean trustedOrigin = originUri != null
                             && "https".equalsIgnoreCase(originUri.getScheme())
-                            && "gintokiollos.github.io".equalsIgnoreCase(originUri.getHost());
+                            && "triomate.github.io".equalsIgnoreCase(originUri.getHost());
                     if (!trustedOrigin) {
                         request.deny();
                         return;

@@ -2,7 +2,7 @@
 
 ## A. Transferring AIWORK to a New GitHub Repository
 
-When moving this repository from `Gintokiollos/AIWORK` to `<NewOwner>/<NewRepo>`:
+When moving this repository from `triomate/AIWORK` to `<NewOwner>/<NewRepo>`:
 
 ### 1. Update Remote
 ```powershell

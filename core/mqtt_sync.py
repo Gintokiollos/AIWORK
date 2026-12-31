@@ -282,7 +282,7 @@ def build_mobile_bind_url(config: AppConfig) -> str:
         owner, repo_name = repo.split("/", 1)
         base_url = f"https://{owner.lower()}.github.io/{repo_name}/mobile.html"
     else:
-        base_url = "https://gintokiollos.github.io/AIWORK/mobile.html"
+        base_url = "https://triomate.github.io/AIWORK/mobile.html"
 
     code = _normalize_bind_code(config.company_bind_code)
     host = (config.mqtt_broker_host or "").strip()

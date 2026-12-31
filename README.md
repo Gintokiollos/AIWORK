@@ -1,10 +1,10 @@
-# 三三德久 — 中小企 AI 工作台（v1.1.0）
+# 三三德久 — 中小企 AI 工作台（v1.1.2）
 
 專為**澳門工程、物業、清潔及中小企業**打造的 Windows 桌面工作台。免寫程式、免租伺服器，雙擊即用。
 
-- 📖 **完整圖文教學**：https://gintokiollos.github.io/AIWORK/
-- 📱 **員工 4G/5G 手機打卡頁**：https://gintokiollos.github.io/AIWORK/mobile.html
-- ⬇️ **下載執行檔**：[GitHub Releases](https://github.com/Gintokiollos/AIWORK/releases)（電腦版 `AIWORK-Windows-*.zip` ＋ 安卓手機打卡 App `AIWORK-Mobile-*.apk`）
+- 📖 **完整圖文教學**：https://triomate.github.io/AIWORK/
+- 📱 **員工 4G/5G 手機打卡頁**：https://triomate.github.io/AIWORK/mobile.html
+- ⬇️ **下載執行檔**：[GitHub Releases](https://github.com/triomate/AIWORK/releases)（電腦版 `AIWORK-Windows-*.zip` ＋ 安卓手機打卡 App `AIWORK-Mobile-*.apk`）
 
 ---
 
